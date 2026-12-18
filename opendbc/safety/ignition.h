@@ -10,6 +10,10 @@
 // read and reset by panda's firmware
 extern bool ignition_can;
 extern uint32_t ignition_can_cnt;
+// The car's last ignition frame said off: an explicit key-off, not a timeout. Panda reports the ignition
+// line off while it holds (Mazda's line stays high ~30 s after key-off). Only a frame clears it, so a CAN
+// gap mid-drive leaves it clear and the line holds the drive; nothing persists across a panda reboot.
+extern bool ignition_can_off;
 void ignition_can_reset(void);
 void ignition_can_hook(const CANPacket_t *msg);
 
@@ -18,6 +22,7 @@ void ignition_can_hook(const CANPacket_t *msg);
 
 bool ignition_can = false;
 uint32_t ignition_can_cnt = 0U;
+bool ignition_can_off = false;
 
 // previous message counter per ignition message, IGNITION_NO_COUNTER if none was seen yet
 static uint8_t prev_counter_rivian = IGNITION_NO_COUNTER;
@@ -28,6 +33,7 @@ static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, 
 void ignition_can_reset(void) {
   ignition_can = false;
   ignition_can_cnt = 0U;
+  ignition_can_off = false;
   prev_counter_rivian = IGNITION_NO_COUNTER;
   prev_counter_tesla = IGNITION_NO_COUNTER;
   prev_counter_vw_meb = IGNITION_NO_COUNTER;
@@ -74,6 +80,7 @@ void ignition_can_hook(const CANPacket_t *msg) {
   // Mazda exception
   if (msg_matches(msg, 0x9EU, 0U, 8U)) {
     ignition_can = (msg->data[0] >> 5) == 0x6U;
+    ignition_can_off = !ignition_can;
     ignition_can_cnt = 0U;
   }
 

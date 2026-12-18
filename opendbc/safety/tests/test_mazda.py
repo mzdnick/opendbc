@@ -1664,6 +1664,28 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
   def _ignition_msg(self, value, counter=None, bus=0):
     return make_msg(bus, 0x9E, dat=bytes([value << 5]) + b"\x00" * 7)
 
+  def test_ignition_can_off(self):
+    # an explicit key-off (0x9E out of the run state) sets it, the run state clears it. panda's 2 s timeout
+    # clears ignition_can only, so after a gap the last frame still decides.
+    self.safety.init_tests()
+    self.assertFalse(self.safety.get_ignition_can_off())
+    for value in self.IGNITION_VALUES:
+      self._send(value, 0)
+      self.assertEqual(value not in self.IGNITION_ON_VALUES, self.safety.get_ignition_can_off(), value)
+    self._send(self._on, 0)
+    self.assertFalse(self.safety.get_ignition_can_off())
+
+  def test_init_clears_ignition_can_off(self):
+    self._send(self._off, 0)
+    self.safety.init_tests()
+    self.assertFalse(self.safety.get_ignition_can_off())
+
+  def test_other_msgs_leave_ignition_can_off(self):
+    self.safety.init_tests()
+    self._send(self._off, 0)
+    self.safety.ignition_can_hook(make_msg(0, 0x9D, dat=b"\x00" * 8))
+    self.assertTrue(self.safety.get_ignition_can_off())
+
 
 class TestMazdaMrccOffCleanup(MazdaTjaButtonBase):
   """The exact-bytes MRCC master tap that undoes the arm a physical TJA press causes."""

@@ -8,6 +8,8 @@ Golden transmit capture for the Mazda CarController, under the radar teardown (M
 
 This is develop's capture and fixtures, kept unchanged: the teardown on this branch must put the same
 bytes on the wire as develop does. conftest.car_params applies the teardown to every CarParams here.
+The one regeneration since: the tire-pressure reads (sunnypilot/car/mazda/tpms.py), 8 frames to 0x720
+at 1 s spacing on each CX-5 2022 run and nothing else moved.
 
 One fixed scripted drive through the real CarController.update(): boot with the stock radar,
 the FSC settle gate, the radar teardown, an engaged steer ramp against driver torque, the

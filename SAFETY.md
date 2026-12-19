@@ -15,6 +15,7 @@ param bit and its own file, so you can review one at a time.
 | `RADAR_RACE` (8) | `modes/mazda_race.h`, panda `race*.h` | longitudinal with the stock radar left on, with its bus hold | yes, alpha |
 | `LONG` (1) | `modes/mazda_teardown.h` | longitudinal with the radar switched off over UDS | yes, alpha |
 | `ANGLE` (64) | `modes/mazda_angle.h` | angle steering on a modified EPS firmware | yes, opt-in |
+| `TPMS` (128) | `modes/mazda.h` | tire-pressure reads over UDS to 0x720 | yes, CX-5 2022 |
 
 `LONG` and `RADAR_RACE` exclude each other: with both set, neither runs. `ANGLE` combines with either. Bit 16
 selected the race's bus hold, which now runs on every PCM, and bit 32 was a bench calibration mode: both are ignored. `mazda_common.h` holds what the files share.
@@ -141,6 +142,18 @@ The EPS runs our own firmware and takes angle frames on 0x243 (protocol in `docs
 
 The EPS's telemetry is read through `rx_unchecked`: when it is missing, DRIVE stays out but the mode stays valid.
 
+## Tire-pressure reads (`TPMS`)
+
+Mazda does not broadcast tire pressures. openpilot asks the module at 0x720 for them with UDS ReadDataByIdentifier,
+one DID a second (`opendbc/sunnypilot/car/mazda/tpms.py`), and reads its replies on 0x728. 0x720 is in every TX list,
+with no relay check, but the tx hook passes only this one frame shape, on the main bus, with the bit. Tests are in
+`TestMazdaTpmsSafety`.
+
+| Rule | Test |
+|---|---|
+| Only `03 22 2A DD 00 00 00 00`, DD a tire DID (0x05-0x08 pressure, 0x0A-0x0D temperature), on bus 0, in every mode. | `test_tire_reads_pass_with_the_bit`, `test_nothing_else_passes` |
+| Without the bit nothing goes to 0x720; the retired bits 4 and 16 do not select it. | `test_refused_without_the_bit` |
+
 ## What looks off
 
 Nothing here is fixed yet unless it says so.
@@ -215,4 +228,6 @@ make into libsafety (3.2 M calls), with the state fields each call changed, and 
 
 Behaviour changes show up the same way. The standstill rule for the programming session changed only the UDS
 allowlist test and fuzz cases with `LONG`. The hold check changed no call, only how many bytes the redundancy test
-flips (the setup struct gained a field).
+flips (the setup struct gained a field). The tire reads changed only the TX list lengths, the setup struct's new field,
+the address `test_tx_hook_on_wrong_safety_mode` draws from the longer TX lists, param 128 in `test_hooks`, and the
+state the new tests leave for the next one.

@@ -16,6 +16,7 @@ from opendbc.car.mazda.values import CarControllerParams, Buttons, MazdaFlags, r
 
 from opendbc.sunnypilot.car.mazda.icbm import IntelligentCruiseButtonManagementInterface
 from opendbc.sunnypilot.car.mazda.mads import MadsCarController
+from opendbc.sunnypilot.car.mazda.tpms import TpmsPoller
 from opendbc.sunnypilot.car.stock_ecu import StockEcuState
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
@@ -97,6 +98,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.dash_warning_on_bus = False
     # The angle EPS (angle.py): 0x243 carries M1 angle frames only, never a torque request.
     self.angle_sender = AngleSender() if CP.flags & MazdaFlags.ANGLE_EPS else None
+    # Tire-pressure reads run on their own schedule, in every longitudinal mode.
+    self.tpms_poller = TpmsPoller() if CP.flags & MazdaFlags.TPMS else None
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
@@ -201,6 +204,12 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       mode, angle_target = self.angle_sender.update(CC.latActive, CC.actuators.steeringAngleDeg, CS.sas_deg,
                                                     CS.eps_speed, CS.angle_fb, CS.angle_drive_rejected > 0)
       can_sends.append(mazdacan.create_angle_control(self.packer, self.frame, mode, angle_target))
+
+    # Tire-pressure reads: one diagnostic frame a second at most, off the control path's schedule.
+    if self.tpms_poller is not None:
+      tpms_read = self.tpms_poller.request(self.frame)
+      if tpms_read is not None:
+        can_sends.append(tpms_read)
 
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
     # the wheel's press pattern owns the counter stream until release.

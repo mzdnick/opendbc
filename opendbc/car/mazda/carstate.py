@@ -670,6 +670,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     if radar_race(CP):
       # The accelerometer feeds only the logged coast line's grade, so it never gates canValid.
       pt_messages.append(("BRAKE", float("nan")))
+    if CP.flags & MazdaFlags.TPMS:
+      # Diagnostic replies, at most one a second: never part of canValid.
+      pt_messages.append(("TPMS_UDS_RESPONSE", float("nan")))
     cam_messages = [
       # Read these optional camera messages without making them part of canValid.
       ("CAM_LANEINFO", float("nan")),

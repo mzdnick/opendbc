@@ -277,6 +277,10 @@ class MazdaFlags(IntFlag):
   RADAR_TEARDOWN = 256
   # 512 was RACE_PCM until 2026-12: race_offered reads the engine part from carFw instead, since a cached
   # CarParams from before the flag hid the radar method until the next car start. Do not reuse it.
+  # The car reads its tire pressures over diagnostics (opendbc/sunnypilot/car/mazda/tpms.py): the
+  # controller polls and carstate_ext decodes only with this flag, which rides MazdaSafetyFlags.TPMS.
+  # 64 was AUTHORITY_EPS until 2026-12 and older logs carry it, so this takes the next free bit.
+  TPMS = 1024
 
 
 class MazdaSafetyFlags(IntFlag):
@@ -296,6 +300,9 @@ class MazdaSafetyFlags(IntFlag):
   # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
   # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
   ANGLE = 64
+  # Lets the tire-pressure reads through to 0x720 (MAZDA_PARAM_TPMS in mazda_common.h). The interface
+  # sets it together with MazdaFlags.TPMS.
+  TPMS = 128
 
 
 class WMI(StrEnum):
@@ -397,6 +404,10 @@ ANGLE_EPS_FW = {
 
 # Platforms that ship the steer-to-zero EPS from the factory: what an unread EPS falls back to.
 STEER_TO_ZERO_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023})
+
+# Platforms whose module answers the tire-pressure reads (UDS to 0x720, sunnypilot/car/mazda/tpms.py).
+# A 2025 CX-5 reported the reads working; add a platform here once a drive log confirms it.
+TPMS_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022})
 
 # ENGINE_DATA PEDAL_GAS (raw 0-4095) is a press above GAS_PRESSED_ON and stays one down to
 # GAS_PRESSED_HOLD; the panda's MAZDA_GAS_PRESSED_ON/HOLD (safety/modes/mazda.h) are the same values,

@@ -586,6 +586,27 @@ def test_stack_matches(name):
       raise AssertionError(f"{name} diverged at frame {rec['frame']} ({rec['phase']}):\nnow: {now}{golden}")
 
 
+# The tire-pressure poller (sunnypilot/car/mazda/tpms.py): one ReadDataByIdentifier a second from
+# the first second, then quiet until its next cycle.
+TIRE_READS = [(100 * i, f"03222a{did:02x}00000000") for i, did in enumerate((0x05, 0x06, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D), start=1)]
+TIRELESS_STACKS = ("legacy_eps_cx9_2021", "g46l_cx5_ke_swapped_eps")  # platforms the interface does not flag for the reads
+
+
+def test_tire_reads_ride_along():
+  # The reads are the only frames the poller adds, on the main bus, in its own order, and the
+  # panda's model lets each one through. A platform without the flag sends none.
+  reads = [(r["frame"], d) for r in run_scenario() for a, b, d in r["tx"] if a == 0x720]
+  assert reads == TIRE_READS
+  for name in STACK_CONFIGS:
+    records = stack_records(name)
+    on_the_wire = [(r["frame"], d, b, ok) for r in records for a, b, d, ok in r["tx"] if a == 0x720]
+    if name in TIRELESS_STACKS:
+      assert on_the_wire == [], name
+      continue
+    assert [(f, d, ok) for f, d, b, ok in on_the_wire] == [(f, d, True) for f, d in TIRE_READS if f < len(records)], name
+    assert {b for _, _, b, _ in on_the_wire} == {0}, name
+
+
 def test_stack_reaches_every_state():
   def phase(name, phase_name):
     return [r for r in stack_records(name) if r["phase"] == phase_name]

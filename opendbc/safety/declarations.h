@@ -546,6 +546,7 @@ typedef struct {
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only
+  bool mazda_tpms;  // set by the interface on the platforms whose module answers the tire reads
 } SafetySetup;
 
 typedef struct {

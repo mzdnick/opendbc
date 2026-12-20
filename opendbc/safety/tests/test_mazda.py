@@ -1664,27 +1664,75 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
   def _ignition_msg(self, value, counter=None, bus=0):
     return make_msg(bus, 0x9E, dat=bytes([value << 5]) + b"\x00" * 7)
 
-  def test_ignition_can_off(self):
-    # an explicit key-off (0x9E out of the run state) sets it, the run state clears it. panda's 2 s timeout
-    # clears ignition_can only, so after a gap the last frame still decides.
-    self.safety.init_tests()
-    self.assertFalse(self.safety.get_ignition_can_off())
-    for value in self.IGNITION_VALUES:
-      self._send(value, 0)
-      self.assertEqual(value not in self.IGNITION_ON_VALUES, self.safety.get_ignition_can_off(), value)
-    self._send(self._on, 0)
-    self.assertFalse(self.safety.get_ignition_can_off())
+  @staticmethod
+  def _rpm_msg(rpm, bus=0):
+    raw = int(rpm / 0.25)
+    return make_msg(bus, 0x202, dat=bytes([raw >> 8, raw & 0xFF]) + b"\x00" * 6)
 
-  def test_init_clears_ignition_can_off(self):
-    self._send(self._off, 0)
-    self.safety.init_tests()
-    self.assertFalse(self.safety.get_ignition_can_off())
+  def _ignition(self, msg, read):
+    # the shared tests send 0x9E alone: give them a running engine, read once 0x9E is in the run state
+    self.safety.ignition_can_hook(msg)
+    self.safety.ignition_can_hook(self._rpm_msg(800))
+    return super()._ignition(msg, read)
 
-  def test_other_msgs_leave_ignition_can_off(self):
+  def _hook(self, *msgs):
+    for m in msgs:
+      self.safety.ignition_can_hook(m)
+    return self.safety.get_ignition_can(), self.safety.get_ignition_can_off()
+
+  def _run(self):
+    return self._ignition_msg(self._on)
+
+  def test_on_mode_without_engine(self):
+    # START without the brake: 0x9E in the run state, RPM ~0.75. Not on, and the car's word is off.
     self.safety.init_tests()
-    self._send(self._off, 0)
-    self.safety.ignition_can_hook(make_msg(0, 0x9D, dat=b"\x00" * 8))
-    self.assertTrue(self.safety.get_ignition_can_off())
+    self.assertEqual((False, False), self._hook(self._run()))  # no RPM read yet: no word either way
+    self.assertEqual((False, True), self._hook(self._rpm_msg(0.75), self._run()))
+    self.assertEqual((False, True), self._hook(self._rpm_msg(399)))  # cranking does not count
+
+  def test_engine_start(self):
+    self.safety.init_tests()
+    self._hook(self._run(), self._rpm_msg(0.75))
+    self.assertEqual((True, False), self._hook(self._rpm_msg(545)))
+
+  def test_istop_and_stall_keep_the_drive(self):
+    self.safety.init_tests()
+    self._hook(self._run(), self._rpm_msg(700))
+    for _ in range(3):
+      self.assertEqual((True, False), self._hook(self._rpm_msg(0), self._run()))
+
+  def test_key_off(self):
+    for value in set(self.IGNITION_VALUES) - self.IGNITION_ON_VALUES:
+      self.safety.init_tests()
+      self._hook(self._run(), self._rpm_msg(700))
+      self.assertEqual((False, True), self._hook(self._ignition_msg(value)), value)
+
+  def test_spin_down_after_key_off_does_not_count(self):
+    # RPM still high after key-off, then ON mode without the engine
+    self.safety.init_tests()
+    self._hook(self._run(), self._rpm_msg(700), self._ignition_msg(self._off), self._rpm_msg(600))
+    self.assertEqual((False, True), self._hook(self._run(), self._rpm_msg(0.75)))
+
+  def test_rpm_before_run_state_ignored(self):
+    # panda reboot mid-drive: RPM may come before the first 0x9E; the line holds until RPM in the run state
+    self.safety.init_tests()
+    self.assertEqual((False, False), self._hook(self._rpm_msg(700), self._run()))
+    self.assertEqual((True, False), self._hook(self._rpm_msg(700)))
+
+  def test_remote_start(self):
+    # engine running in the run state: on, as asked
+    self.safety.init_tests()
+    self.assertEqual((True, False), self._hook(self._run(), self._rpm_msg(1100)))
+
+  def test_init_clears(self):
+    self._hook(self._run(), self._rpm_msg(700), self._ignition_msg(self._off))
+    self.safety.init_tests()
+    self.assertEqual((False, False), self._hook(self._run()))
+
+  def test_other_msgs_leave_state(self):
+    self.safety.init_tests()
+    self._hook(self._ignition_msg(self._off))
+    self.assertEqual((False, True), self._hook(make_msg(0, 0x9D, dat=b"\x00" * 8), make_msg(1, 0x202, dat=b"\xff" * 8)))
 
 
 class TestMazdaMrccOffCleanup(MazdaTjaButtonBase):

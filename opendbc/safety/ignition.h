@@ -10,9 +10,10 @@
 // read and reset by panda's firmware
 extern bool ignition_can;
 extern uint32_t ignition_can_cnt;
-// The car's last ignition frame said off: an explicit key-off, not a timeout. Panda reports the ignition
-// line off while it holds (Mazda's line stays high ~30 s after key-off). Only a frame clears it, so a CAN
-// gap mid-drive leaves it clear and the line holds the drive; nothing persists across a panda reboot.
+// The car's own frames say it is not driving: an explicit key-off, or (Mazda) ON with the engine never
+// started. Not a timeout. Panda reports the ignition line off while it holds (Mazda's line stays high ~30 s
+// after key-off, and comes up in ON mode). Only a frame clears it, so a CAN gap mid-drive leaves it clear
+// and the line holds the drive; nothing persists across a panda reboot.
 extern bool ignition_can_off;
 void ignition_can_reset(void);
 void ignition_can_hook(const CANPacket_t *msg);
@@ -30,10 +31,27 @@ static uint8_t prev_counter_tesla = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_vw_meb = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, IGNITION_NO_COUNTER};
 
+// Mazda: START without the brake puts 0x9E in the run state with the engine off. Ignition is on only once
+// the engine has turned since 0x9E entered the run state, and stays on until it leaves it, so i-stop and
+// a stall keep the drive. ENGINE_DATA RPM reads ~0.75 with the engine off and idles at 540+.
+#define MAZDA_ENGINE_RAN_RPM_RAW 1600U  // 400 rpm at 0.25 rpm/bit: above cranking, below idle
+static bool mazda_ign_run = false;       // the last 0x9E was in the run state
+static bool mazda_engine_ran = false;    // ENGINE_DATA passed MAZDA_ENGINE_RAN_RPM_RAW since then
+static bool mazda_rpm_read = false;      // an ENGINE_DATA frame was read since then
+
+static void mazda_ignition_update(void) {
+  ignition_can = mazda_ign_run && mazda_engine_ran;
+  // off only on the car's word: a panda reboot mid-drive reads no RPM yet, so the line holds
+  ignition_can_off = !mazda_ign_run || (mazda_rpm_read && !mazda_engine_ran);
+}
+
 void ignition_can_reset(void) {
   ignition_can = false;
   ignition_can_cnt = 0U;
   ignition_can_off = false;
+  mazda_ign_run = false;
+  mazda_engine_ran = false;
+  mazda_rpm_read = false;
   prev_counter_rivian = IGNITION_NO_COUNTER;
   prev_counter_tesla = IGNITION_NO_COUNTER;
   prev_counter_vw_meb = IGNITION_NO_COUNTER;
@@ -79,9 +97,21 @@ void ignition_can_hook(const CANPacket_t *msg) {
 
   // Mazda exception
   if (msg_matches(msg, 0x9EU, 0U, 8U)) {
-    ignition_can = (msg->data[0] >> 5) == 0x6U;
-    ignition_can_off = !ignition_can;
+    mazda_ign_run = (msg->data[0] >> 5) == 0x6U;
+    if (!mazda_ign_run) {
+      mazda_engine_ran = false;
+      mazda_rpm_read = false;
+    }
+    mazda_ignition_update();
     ignition_can_cnt = 0U;
+  }
+
+  // Mazda ENGINE_DATA, read only in the run state: a spin-down after key-off must not count for the next start
+  if (msg_matches(msg, 0x202U, 0U, 8U) && mazda_ign_run) {
+    uint32_t rpm_raw = ((uint32_t)msg->data[0] << 8) | msg->data[1];
+    mazda_rpm_read = true;
+    mazda_engine_ran = mazda_engine_ran || (rpm_raw > MAZDA_ENGINE_RAN_RPM_RAW);
+    mazda_ignition_update();
   }
 
   // Volkswagen MEB exception

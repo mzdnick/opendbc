@@ -1690,6 +1690,14 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
     self.assertEqual((False, True), self._hook(self._rpm_msg(0.75), self._run()))
     self.assertEqual((False, True), self._hook(self._rpm_msg(399)))  # cranking does not count
 
+  def test_start_from_off_masks_before_rpm(self):
+    # START after the car was seen off: masked from the first run-state frame, before ENGINE_DATA wakes up
+    self.safety.init_tests()
+    self._hook(self._ignition_msg(self._off))
+    self.assertEqual((False, True), self._hook(self._run()))
+    self.assertEqual((False, True), self._hook(self._rpm_msg(0.75), self._run()))
+    self.assertEqual((True, False), self._hook(self._rpm_msg(545)))
+
   def test_engine_start(self):
     self.safety.init_tests()
     self._hook(self._run(), self._rpm_msg(0.75))

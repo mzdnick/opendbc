@@ -17,6 +17,8 @@ extern uint32_t ignition_can_cnt;
 extern bool ignition_can_off;
 void ignition_can_reset(void);
 void ignition_can_hook(const CANPacket_t *msg);
+// panda clears ignition_can once more than this many seconds pass without the car's ignition frame
+uint32_t ignition_can_timeout_s(void);
 
 // the counters are at most 4 bits, so this marks that no previous counter was seen
 #define IGNITION_NO_COUNTER 0xFFU
@@ -35,6 +37,10 @@ static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, 
 // the engine has turned since 0x9E entered the run state, and stays on until it leaves it, so i-stop and
 // a stall keep the drive. ENGINE_DATA RPM reads ~0.75 with the engine off and idles at 540+.
 #define MAZDA_ENGINE_RAN_RPM_RAW 1600U  // 400 rpm at 0.25 rpm/bit: above cranking, below idle
+// Mazda: 0x9E leaves the run state at every key-off, so silence after a running engine is a CAN fault, not
+// the car turning off. Keep ignition through it so openpilot shows the fault instead of going offroad
+// mid-drive, and the route goes on when the bus comes back. Bounded, since comma power keeps the device up.
+#define MAZDA_IGNITION_CAN_GAP_HOLD_S 30U
 typedef enum {
   MAZDA_ENGINE_UNKNOWN,  // nothing read since a reset: a panda reboot mid-drive, so the line holds
   MAZDA_ENGINE_NOT_RAN,  // 0x9E was outside the run state, or ENGINE_DATA has stayed under the threshold since
@@ -46,6 +52,14 @@ static MazdaEngine mazda_engine = MAZDA_ENGINE_UNKNOWN;
 static void mazda_ignition_update(void) {
   ignition_can = mazda_ign_run && (mazda_engine == MAZDA_ENGINE_RAN);
   ignition_can_off = !mazda_ign_run || (mazda_engine == MAZDA_ENGINE_NOT_RAN);
+}
+
+uint32_t ignition_can_timeout_s(void) {
+  uint32_t timeout_s = 2U;
+  if (mazda_ign_run && (mazda_engine == MAZDA_ENGINE_RAN)) {
+    timeout_s = MAZDA_IGNITION_CAN_GAP_HOLD_S;
+  }
+  return timeout_s;
 }
 
 void ignition_can_reset(void) {

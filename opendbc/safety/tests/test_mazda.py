@@ -1732,6 +1732,25 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
     self.safety.init_tests()
     self.assertEqual((True, False), self._hook(self._run(), self._rpm_msg(1100)))
 
+  def test_gap_hold_only_after_engine_ran(self):
+    # panda's timeout is longer only once the engine has run in the run state: a gap mid-drive, not ON mode
+    self.safety.init_tests()
+    self.assertEqual(2, self.safety.ignition_can_timeout_s())
+    self._hook(self._run())
+    self.assertEqual(2, self.safety.ignition_can_timeout_s())  # reboot: engine unknown
+    self._hook(self._rpm_msg(0.75))
+    self.assertEqual(2, self.safety.ignition_can_timeout_s())  # ON mode
+    self._hook(self._rpm_msg(700))
+    self.assertEqual(30, self.safety.ignition_can_timeout_s())  # driving
+    self._hook(self._rpm_msg(0))
+    self.assertEqual(30, self.safety.ignition_can_timeout_s())  # i-stop
+    self._hook(self._ignition_msg(self._off))
+    self.assertEqual(2, self.safety.ignition_can_timeout_s())  # key-off
+
+  def test_gap_hold_other_brands(self):
+    self.safety.init_tests()
+    self.assertEqual(2, self.safety.ignition_can_timeout_s())
+
   def test_init_clears(self):
     self._hook(self._run(), self._rpm_msg(700), self._ignition_msg(self._off))
     self.safety.init_tests()

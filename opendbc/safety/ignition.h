@@ -35,15 +35,17 @@ static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, 
 // the engine has turned since 0x9E entered the run state, and stays on until it leaves it, so i-stop and
 // a stall keep the drive. ENGINE_DATA RPM reads ~0.75 with the engine off and idles at 540+.
 #define MAZDA_ENGINE_RAN_RPM_RAW 1600U  // 400 rpm at 0.25 rpm/bit: above cranking, below idle
-static bool mazda_ign_run = false;       // the last 0x9E was in the run state
-static bool mazda_engine_ran = false;    // ENGINE_DATA passed MAZDA_ENGINE_RAN_RPM_RAW since then
-static bool mazda_engine_known = false;  // whether the engine ran is known: from ENGINE_DATA, or because
-                                         // 0x9E was seen outside the run state before it
+typedef enum {
+  MAZDA_ENGINE_UNKNOWN,  // nothing read since a reset: a panda reboot mid-drive, so the line holds
+  MAZDA_ENGINE_NOT_RAN,  // 0x9E was outside the run state, or ENGINE_DATA has stayed under the threshold since
+  MAZDA_ENGINE_RAN       // ENGINE_DATA passed MAZDA_ENGINE_RAN_RPM_RAW in this run state
+} MazdaEngine;
+static bool mazda_ign_run = false;  // the last 0x9E was in the run state
+static MazdaEngine mazda_engine = MAZDA_ENGINE_UNKNOWN;
 
 static void mazda_ignition_update(void) {
-  ignition_can = mazda_ign_run && mazda_engine_ran;
-  // off only on the car's word: after a panda reboot mid-drive nothing is known yet, so the line holds
-  ignition_can_off = !mazda_ign_run || (mazda_engine_known && !mazda_engine_ran);
+  ignition_can = mazda_ign_run && (mazda_engine == MAZDA_ENGINE_RAN);
+  ignition_can_off = !mazda_ign_run || (mazda_engine == MAZDA_ENGINE_NOT_RAN);
 }
 
 void ignition_can_reset(void) {
@@ -51,8 +53,7 @@ void ignition_can_reset(void) {
   ignition_can_cnt = 0U;
   ignition_can_off = false;
   mazda_ign_run = false;
-  mazda_engine_ran = false;
-  mazda_engine_known = false;
+  mazda_engine = MAZDA_ENGINE_UNKNOWN;
   prev_counter_rivian = IGNITION_NO_COUNTER;
   prev_counter_tesla = IGNITION_NO_COUNTER;
   prev_counter_vw_meb = IGNITION_NO_COUNTER;
@@ -102,8 +103,7 @@ void ignition_can_hook(const CANPacket_t *msg) {
     if (!mazda_ign_run) {
       // the next run state starts with the engine not yet run: no wait for ENGINE_DATA, which only starts
       // once the PCM wakes, so the line stays masked from START until the engine fires
-      mazda_engine_ran = false;
-      mazda_engine_known = true;
+      mazda_engine = MAZDA_ENGINE_NOT_RAN;
     }
     mazda_ignition_update();
     ignition_can_cnt = 0U;
@@ -112,8 +112,13 @@ void ignition_can_hook(const CANPacket_t *msg) {
   // Mazda ENGINE_DATA, read only in the run state: a spin-down after key-off must not count for the next start
   if (msg_matches(msg, 0x202U, 0U, 8U) && mazda_ign_run) {
     uint32_t rpm_raw = ((uint32_t)msg->data[0] << 8) | msg->data[1];
-    mazda_engine_known = true;
-    mazda_engine_ran = mazda_engine_ran || (rpm_raw > MAZDA_ENGINE_RAN_RPM_RAW);
+    if (rpm_raw > MAZDA_ENGINE_RAN_RPM_RAW) {
+      mazda_engine = MAZDA_ENGINE_RAN;
+    } else if (mazda_engine == MAZDA_ENGINE_UNKNOWN) {
+      mazda_engine = MAZDA_ENGINE_NOT_RAN;
+    } else {
+      // RAN stays through i-stop and a stall; NOT_RAN stays until the engine fires
+    }
     mazda_ignition_update();
   }
 

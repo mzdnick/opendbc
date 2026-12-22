@@ -12,7 +12,7 @@ from opendbc.car.mazda.angle import ANGLE_DRIVE_STEER_RATIO, ANGLE_DRIVE_TIRE_ST
 from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, STEER_ACTUATOR_DELAY as ANGLE_STEER_ACTUATOR_DELAY, \
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
 from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, G46L_RADAR_FW, LKAS_LIMITS, STEER_TO_ZERO_EPS_FW, \
-  STEER_TO_ZERO_PLATFORMS, TORQUE_TUNES, TPMS_PLATFORMS, CAR, CarControllerParams, MazdaFlags, MazdaSafetyFlags, WMI, platform_from_vin
+  STEER_TO_ZERO_PLATFORMS, TORQUE_TUNES, CAR, CarControllerParams, MazdaFlags, MazdaSafetyFlags, WMI, platform_from_vin
 from opendbc.car.vin import Vin, is_valid_vin
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
@@ -108,11 +108,11 @@ class CarInterface(CarInterfaceBase):
     if 0x477 in fingerprint[0]:
       ret.flags |= MazdaFlags.HAS_BSM.value
 
-    # Tire pressures are diagnostic reads, not broadcast frames. The platform list names the cars
-    # whose module is known to answer; the panda passes the reads only under the matching bit.
-    if candidate in TPMS_PLATFORMS:
-      ret.flags |= MazdaFlags.TPMS.value
-      ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.TPMS.value
+    # Tire pressures are diagnostic reads, not broadcast frames. Every Mazda is asked, since sensors go by
+    # market and trim as much as by platform; the poller stops on a car without them (tpms.py). The panda
+    # passes the reads only under the matching bit.
+    ret.flags |= MazdaFlags.TPMS.value
+    ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.TPMS.value
 
     if ret.flags & MazdaFlags.ANGLE_EPS:
       # the angle loop runs in the EPS: no torque tune, its own delay and saturation timer (angle.py)

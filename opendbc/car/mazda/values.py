@@ -405,10 +405,6 @@ ANGLE_EPS_FW = {
 # Platforms that ship the steer-to-zero EPS from the factory: what an unread EPS falls back to.
 STEER_TO_ZERO_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023})
 
-# Platforms whose module answers the tire-pressure reads (UDS to 0x720, sunnypilot/car/mazda/tpms.py).
-# A 2025 CX-5 reported the reads working; add a platform here once a drive log confirms it.
-TPMS_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022})
-
 # ENGINE_DATA PEDAL_GAS (raw 0-4095) is a press above GAS_PRESSED_ON and stays one down to
 # GAS_PRESSED_HOLD; the panda's MAZDA_GAS_PRESSED_ON/HOLD (safety/modes/mazda.h) are the same values,
 # so openpilot's override and the panda's gas switch on the same frame. A foot

@@ -203,7 +203,7 @@ class TestForeignRadar:
       fw = eps_fw(SWAPPED_EPS_FW) + ([car_fw(Ecu.engine, 0x7e0, part + b'\x00' * 16)] if part else [])
       return car_params(CAR.MAZDA_CX5_2022, car_fw=fw, alpha_long=True).safetyConfigs[0].safetyParam
     params = {param(part) for part in (b'PW8G-188K2-A', b'PX2G-188K2-H', b'PXFG-188K2-C', None)}
-    # the tire reads' bit rides along on the CX-5 2022 (TPMS_PLATFORMS) whatever the engine
+    # the tire reads' bit rides along on every Mazda
     assert params == {MazdaSafetyFlags.EPS_HW.value | MazdaSafetyFlags.RADAR_RACE.value | MazdaSafetyFlags.TPMS.value}
 
   def test_an_unknown_radar_keeps_the_stock_parse_path(self):

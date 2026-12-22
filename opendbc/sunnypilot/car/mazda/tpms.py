@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 
 from opendbc.car import uds
 from opendbc.car.can_definitions import CanData
-from opendbc.car.mazda.values import TPMS_PLATFORMS
 
 TPMS_ADDR = 0x720
 TPMS_RESPONSE_ADDR = 0x728
@@ -44,13 +43,19 @@ DID_TO_WHEEL: dict[int, str] | None = None
 KPA_PER_COUNT = 1.373
 # Air temperature in degrees C is the raw count less 50.
 TEMP_OFFSET_C = 50.0
-# The module's value for "no reading". It scales to 0 kPa and -50 C, which a tire never shows.
-NA_RAW = 0
+# Raw values that are not a reading. 0 is a sensor not heard yet, common until the wheels turn. 0xFF comes
+# for every DID from a car with no sensors in its tires (the Mazda 3 and 6 to 2018, which judge pressure from
+# wheel speed); read as a pressure it would be 51 psi all round. Both are in OBDb's captures (github.com/OBDb).
+NOT_HEARD_RAW = 0
+NO_SENSOR_RAW = 0xFF
 
 # One request a second, the whole set in 8 s, then quiet until the next cycle.
 CYCLE_FRAMES = 3000
 STEP_FRAMES = 100
 FIRST_FRAME = STEP_FRAMES
+# Every Mazda is asked. One that has not shown it has sensors by the end of the second round is left alone
+# until the next drive.
+PROBE_FRAMES = 2 * CYCLE_FRAMES
 
 
 def create_tpms_read_msg(did: int) -> CanData:
@@ -61,9 +66,11 @@ def create_tpms_read_msg(did: int) -> CanData:
 
 class TpmsPoller:
   """Which tire read goes out on a control frame, if any. The schedule is a pure function of the
-  frame number, so a test can start anywhere."""
+  frame number, so a test can start anywhere. has_sensors is TpmsReadings.has_sensors."""
 
-  def request(self, frame: int) -> CanData | None:
+  def request(self, frame: int, has_sensors: bool) -> CanData | None:
+    if frame >= PROBE_FRAMES and not has_sensors:
+      return None
     step = frame % CYCLE_FRAMES
     if step < FIRST_FRAME or step % STEP_FRAMES != 0:
       return None
@@ -84,7 +91,7 @@ def decode_response(pci: int, sid: int, did_hi: int, did_lo: int, data: int) -> 
 
 def scaled_value(did: int, raw: int) -> float:
   """kPa for a pressure DID, degrees C for a temperature DID, and 0 when the module has no reading."""
-  if raw == NA_RAW:
+  if raw in (NOT_HEARD_RAW, NO_SENSOR_RAW):
     return 0.0
   if did in PRESSURE_DIDS:
     return raw * KPA_PER_COUNT
@@ -95,22 +102,18 @@ def scaled_value(did: int, raw: int) -> float:
 class TpmsReadings:
   """The latest reply per DID, in DID order (slot i: PRESSURE_DIDS[i], TEMP_DIDS[i]), kPa and degrees
   C, 0 for a DID with no reply yet or no reading. read_count is the positive replies decoded this
-  drive, so a reader can tell a fresh value from a held one, and a module that stopped answering."""
+  drive, so a reader can tell a fresh value from a held one, and a module that stopped answering.
+  has_sensors is a pressure reply other than NO_SENSOR_RAW: the car has sensors, heard yet or not."""
   pressures_kpa: list[float] = field(default_factory=lambda: [0.0] * SLOTS)
   temps_c: list[float] = field(default_factory=lambda: [0.0] * SLOTS)
   read_count: int = 0
+  has_sensors: bool = False
 
   def update(self, did: int, raw: int) -> None:
     value = scaled_value(did, raw)
     if did in PRESSURE_DIDS:
       self.pressures_kpa[PRESSURE_DIDS.index(did)] = value
+      self.has_sensors |= raw != NO_SENSOR_RAW
     else:
       self.temps_c[TEMP_DIDS.index(did)] = value
     self.read_count += 1
-
-
-def tpms_platform(bundle: dict | None) -> bool:
-  """Whether this car reads its tires. Takes the CarPlatformBundle param, which the UI has before
-  it has CarParams."""
-  platform = (bundle or {}).get("platform")
-  return platform is not None and str(platform) in {str(p) for p in TPMS_PLATFORMS}

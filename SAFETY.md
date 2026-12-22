@@ -15,7 +15,7 @@ param bit and its own file, so you can review one at a time.
 | `RADAR_RACE` (8) | `modes/mazda_race.h`, panda `race*.h` | longitudinal with the stock radar left on, with its bus hold | yes, alpha |
 | `LONG` (1) | `modes/mazda_teardown.h` | longitudinal with the radar switched off over UDS | yes, alpha |
 | `ANGLE` (64) | `modes/mazda_angle.h` | angle steering on a modified EPS firmware | yes, opt-in |
-| `TPMS` (128) | `modes/mazda.h` | tire-pressure reads over UDS to 0x720 | yes, CX-5 2022 |
+| `TPMS` (128) | `modes/mazda.h` | tire-pressure reads over UDS to 0x720 | yes, every Mazda |
 
 `LONG` and `RADAR_RACE` exclude each other: with both set, neither runs. `ANGLE` combines with either. Bit 16
 selected the race's bus hold, which now runs on every PCM, and bit 32 was a bench calibration mode: both are ignored. `mazda_common.h` holds what the files share.

@@ -5,16 +5,17 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 Tire-pressure reads: the poller's schedule and frame shape (the shape panda safety pins), the
-decode of the replies, the platform gate, and the road from a reply on the bus to the carstate's
+decode of the replies, which cars are asked and for how long, and the road from a reply on the bus to the carstate's
 TpmsReadings, which card logs as CarStateZP.tpms.
 """
 import pytest
 
 from opendbc.car.mazda.tests.conftest import car_controller, car_interface, car_params
-from opendbc.car.mazda.values import CAR, MazdaFlags, MazdaSafetyFlags, TPMS_PLATFORMS
-from opendbc.sunnypilot.car.mazda.tpms import (CYCLE_FRAMES, DID_PREFIX, DID_TO_WHEEL, DIDS, KPA_PER_COUNT, PRESSURE_DIDS,
-                                                SERVICE_ID, SLOTS, STEP_FRAMES, TEMP_DIDS, TPMS_RESPONSE_ADDR, TpmsPoller,
-                                                TpmsReadings, create_tpms_read_msg, decode_response, scaled_value, tpms_platform)
+from opendbc.car.mazda.values import CAR, MazdaFlags, MazdaSafetyFlags
+from opendbc.sunnypilot.car.mazda.tpms import (CYCLE_FRAMES, DID_PREFIX, DID_TO_WHEEL, DIDS, KPA_PER_COUNT, NO_SENSOR_RAW,
+                                                NOT_HEARD_RAW, PRESSURE_DIDS, PROBE_FRAMES, SERVICE_ID, SLOTS, STEP_FRAMES,
+                                                TEMP_DIDS, TPMS_RESPONSE_ADDR, TpmsPoller, TpmsReadings, create_tpms_read_msg,
+                                                decode_response, scaled_value)
 
 # What a 2025 CX-5 owner read on a cold morning: 0x95 is 204.6 kPa, 29.7 psi.
 REPORTED_RAW = 0x95
@@ -34,7 +35,7 @@ def feed(CI, i: int, dat: bytes, bus: int = 0) -> TpmsReadings | None:
 class TestPoller:
   def test_one_read_a_second_then_quiet_until_the_next_cycle(self):
     poller = TpmsPoller()
-    sent = {frame: poller.request(frame) for frame in range(2 * CYCLE_FRAMES)}
+    sent = {frame: poller.request(frame, True) for frame in range(2 * CYCLE_FRAMES)}
     sent = {frame: msg for frame, msg in sent.items() if msg is not None}
     first_cycle = [STEP_FRAMES * (i + 1) for i in range(len(DIDS))]
     assert sorted(sent) == first_cycle + [CYCLE_FRAMES + f for f in first_cycle]
@@ -46,11 +47,15 @@ class TestPoller:
     assert (msg.address, msg.src) == (0x720, 0)
     assert msg.dat == bytes([3, SERVICE_ID, DID_PREFIX, did, 0, 0, 0, 0])
 
-  @pytest.mark.parametrize("teardown", [False, True])
-  def test_the_controller_polls_only_with_the_flag(self, teardown):
-    assert car_controller(alpha_long=False).tpms_poller is not None
-    assert car_controller(alpha_long=True, teardown=teardown).tpms_poller is not None
-    assert car_controller(alpha_long=False, candidate=CAR.MAZDA_CX9_2021).tpms_poller is None
+  def test_a_car_that_shows_no_sensors_is_left_alone(self):
+    poller = TpmsPoller()
+    sent = [frame for frame in range(4 * CYCLE_FRAMES) if poller.request(frame, False) is not None]
+    assert len(sent) == 2 * len(DIDS) and sent[-1] < PROBE_FRAMES
+    assert poller.request(PROBE_FRAMES + STEP_FRAMES, True) is not None
+
+  @pytest.mark.parametrize("candidate", [CAR.MAZDA_CX5_2022, CAR.MAZDA_CX9_2021, CAR.MAZDA_3])
+  def test_the_controller_polls_every_mazda(self, candidate):
+    assert car_controller(alpha_long=False, candidate=candidate).tpms_poller is not None
 
 
 class TestDecode:
@@ -82,9 +87,10 @@ class TestScale:
   def test_temperature(self):
     assert scaled_value(0x0A, 68) == 18.0
 
-  def test_no_reading_is_zero_for_both_kinds(self):
-    assert scaled_value(0x05, 0) == 0.0
-    assert scaled_value(0x0A, 0) == 0.0
+  @pytest.mark.parametrize("raw", [NOT_HEARD_RAW, NO_SENSOR_RAW])
+  def test_no_reading_is_zero_for_both_kinds(self, raw):
+    assert scaled_value(0x05, raw) == 0.0
+    assert scaled_value(0x0A, raw) == 0.0
 
 
 class TestSlots:
@@ -109,26 +115,29 @@ class TestSlots:
     assert {DID_TO_WHEEL[d] for d in TEMP_DIDS} == wheels
 
 
-class TestPlatformGate:
-  @pytest.mark.parametrize(("platform", "reads"), [("MAZDA_CX5_2022", True), ("MAZDA_CX5", False), ("MAZDA_CX9_2021", False)])
-  def test_the_bundle_decides(self, platform, reads):
-    assert tpms_platform({"brand": "mazda", "platform": platform}) is reads
+class TestHasSensors:
+  @pytest.mark.parametrize(("raw", "has"), [(NO_SENSOR_RAW, False), (NOT_HEARD_RAW, True), (REPORTED_RAW, True)])
+  def test_only_ff_says_there_are_none(self, raw, has):
+    readings = TpmsReadings()
+    assert not readings.has_sensors
+    for did in PRESSURE_DIDS:
+      readings.update(did, raw)
+    assert readings.has_sensors is has
 
-  def test_no_bundle_no_reads(self):
-    assert not tpms_platform(None)
-    assert not tpms_platform({})
+  def test_a_temperature_does_not_count(self):
+    readings = TpmsReadings()
+    readings.update(TEMP_DIDS[0], 68)
+    assert not readings.has_sensors
 
-  def test_params_carry_both_flags_together(self):
-    for platform in TPMS_PLATFORMS:
-      for alpha_long in (False, True):
-        for teardown in (False, True):
-          CP = car_params(platform, alpha_long=alpha_long, teardown=teardown)
-          assert CP.flags & MazdaFlags.TPMS.value
-          assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.TPMS.value
-    for platform in (CAR.MAZDA_CX5, CAR.MAZDA_CX5_KE, CAR.MAZDA_CX9_2021):
-      CP = car_params(platform)
-      assert not CP.flags & MazdaFlags.TPMS.value
-      assert not CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.TPMS.value
+
+class TestFlags:
+  @pytest.mark.parametrize("platform", list(CAR))
+  def test_every_mazda_carries_both_together(self, platform):
+    for alpha_long in (False, True):
+      for teardown in (False, True):
+        CP = car_params(platform, alpha_long=alpha_long, teardown=teardown)
+        assert CP.flags & MazdaFlags.TPMS.value
+        assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.TPMS.value
 
 
 @pytest.mark.parametrize("alpha_long", [False, True])
@@ -170,7 +179,3 @@ class TestRepliesReachTheCarState:
   def test_a_reply_on_the_camera_bus_is_not_read(self, alpha_long):
     readings = feed(car_interface(alpha_long), 0, reply(0x05, REPORTED_RAW), bus=2)
     assert readings.read_count == 0
-
-  def test_a_platform_without_the_flag_never_parses_them(self, alpha_long):
-    CI = car_interface(alpha_long, candidate=CAR.MAZDA_CX9_2021)
-    assert feed(CI, 0, reply(0x05, REPORTED_RAW)) is None

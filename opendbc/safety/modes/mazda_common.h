@@ -40,7 +40,7 @@
 // The angle EPS (mazda_angle.h, MazdaSafetyFlags.ANGLE): 0x243 carries M1 angle frames only.
 #define MAZDA_PARAM_ANGLE 64U
 // Tire-pressure reads over UDS (opendbc/sunnypilot/car/mazda/tpms.py, MazdaSafetyFlags.TPMS): the
-// interface sets it on the platforms whose module answers.
+// interface sets it on every Mazda.
 #define MAZDA_PARAM_TPMS 128U
 // sunnypilot safety param: the TJA button is the MADS lateral switch
 #define MAZDA_PARAM_SP_TJA_BUTTON 1U

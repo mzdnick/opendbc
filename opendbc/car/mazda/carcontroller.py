@@ -208,7 +208,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     # Tire-pressure reads: one diagnostic frame a second at most, off the control path's schedule.
     if self.tpms_poller is not None:
-      tpms_read = self.tpms_poller.request(self.frame)
+      tpms_read = self.tpms_poller.request(self.frame, CS.tpms_readings.has_sensors)
       if tpms_read is not None:
         can_sends.append(tpms_read)
 

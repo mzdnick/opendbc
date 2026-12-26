@@ -103,6 +103,12 @@ class CarInterface(CarInterfaceBase):
     if 0x477 in fingerprint[0]:
       ret.flags |= MazdaFlags.HAS_BSM.value
 
+    # Tire pressures are diagnostic reads, not broadcast frames. Every Mazda is asked, since sensors go by
+    # market and trim as much as by platform; the poller stops on a car without them (tpms.py). The panda
+    # passes the reads only under the matching bit.
+    ret.flags |= MazdaFlags.TPMS.value
+    ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.TPMS.value
+
     if ret.flags & MazdaFlags.ANGLE_EPS:
       # the angle loop runs in the EPS: no torque tune, its own delay and saturation timer (angle.py)
       ret.steerActuatorDelay = ANGLE_STEER_ACTUATOR_DELAY

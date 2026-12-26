@@ -283,6 +283,11 @@ class MazdaFlags(IntFlag):
   # 512 was RACE_PCM until 2026-12: race_offered reads the engine part from carFw instead, since a cached
   # CarParams from before the flag hid the radar method until the next car start. Do not reuse it.
 
+  # The car reads its tire pressures over diagnostics (opendbc/sunnypilot/car/mazda/tpms.py): the
+  # controller polls and carstate_ext decodes only with this flag, which rides MazdaSafetyFlags.TPMS.
+  # 64 was AUTHORITY_EPS until 2026-12: do not reuse it, older logs carry it.
+  TPMS = 2048
+
 
 class MazdaSafetyFlags(IntFlag):
   # Longitudinal by radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar silenced over UDS and its

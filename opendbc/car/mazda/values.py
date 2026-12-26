@@ -301,6 +301,9 @@ class MazdaSafetyFlags(IntFlag):
   # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
   # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
   ANGLE = 64
+  # Lets the tire-pressure reads through to 0x720 (MAZDA_PARAM_TPMS in mazda_common.h). The interface
+  # sets it together with MazdaFlags.TPMS.
+  TPMS = 128
 
 
 class WMI(StrEnum):

@@ -183,4 +183,11 @@ class CarInterface(CarInterfaceBase):
     self.CS.angle_own_frames = own
     self.CS.angle_asked = asked
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
-    return super().update(can_packets)
+    ret, ret_sp = super().update(can_packets)
+    if self.CS.key_off:
+      # The car reported key-off: the powertrain going quiet is the shutdown, not a CAN fault. Without
+      # this, canError (and canBusMissing after it) beat the device offroad whenever panda's 10 Hz
+      # ignitionCan sample lands late, and engaged or MADS paused that flashes TAKE CONTROL IMMEDIATELY.
+      ret.canValid = True
+      ret.canTimeout = False
+    return ret, ret_sp

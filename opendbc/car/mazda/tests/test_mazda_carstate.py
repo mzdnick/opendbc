@@ -982,7 +982,7 @@ class TestKeyOff:
   """key_off follows 0x9E leaving the run state, the car's own key-off (route 0000007d, D at standstill)."""
 
   RUN = bytes.fromhex("d000a37000476f84")       # IGNITION_STATE 6
-  KEY_OFF = bytes.fromhex("5000007000000084")   # IGNITION_STATE 2, 80 ms before ignitionCan drops
+  KEY_OFF = bytes.fromhex("5000007000000084")   # IGNITION_STATE 2
 
   def setup_method(self):
     self.CI = car_interface(alpha_long=False)
@@ -998,7 +998,7 @@ class TestKeyOff:
     assert not self.CI.CS.key_off
     self.step(self.KEY_OFF)
     assert self.CI.CS.key_off
-    # 0x9E keeps sending state 2 while everything else goes quiet, and holds it with nothing new
+    # it holds with nothing new on the bus
     self.step(self.KEY_OFF)
     self.step()
     assert self.CI.CS.key_off
@@ -1015,10 +1015,3 @@ class TestKeyOff:
     assert not self.CI.CS.key_off
     self.step(self.KEY_OFF)
     assert not self.CI.CS.key_off
-
-  def test_the_shutdown_raises_no_can_fault(self):
-    # only 0x9E is sent, so the parsers read invalid until the car reports key-off
-    assert not self.step(self.RUN).canValid
-    for _ in range(300):  # past the bus timeout
-      ret = self.step(self.KEY_OFF)
-      assert ret.canValid and not ret.canTimeout

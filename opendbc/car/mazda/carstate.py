@@ -46,7 +46,7 @@ MAIN_CAN_WITNESSES = {"PEDALS": ("ACC_ACTIVE", round(0.2 / DT_CTRL)), "ENGINE_DA
 
 # EPB.HOLD_STATE once the body ECU has taken the standstill hold
 HOLD_STATE_HOLDING = 3
-# MSG_05 (0x9E) IGNITION_STATE while the car is on. panda reads the same bits as ignitionCan.
+# MSG_05 (0x9E) IGNITION_STATE while the car is on, 2 once it is switched off. panda reads the same bits as ignitionCan.
 IGNITION_STATE_RUN = 6
 
 
@@ -102,10 +102,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # as CarStateZP.lkasArming, which keeps lateral reading disabled to the driver meanwhile.
     self.lkas_arming = False
     self.lkas_arming_frames = 0
-    # The car has reported key-off: 0x9E left the run state after this drive saw it. It changes
-    # 20-80 ms before ignitionCan drops and 115-185 ms before the powertrain messages time out, and
-    # 0x9E keeps sending afterwards, so it holds until the device goes offroad. The interface keeps
-    # canValid and canTimeout clear on it, so the shutdown raises no CAN fault.
+    # The car has reported key-off: 0x9E left the run state after this drive saw it. Mostly ahead of the powertrain
+    # messages timing out (canError), and it holds until the car is on again. card publishes it as CarStateZP.keyOff.
     self.key_off = False
     self.ignition_run_seen = False
 

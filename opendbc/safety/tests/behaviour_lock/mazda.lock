@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 851 tests, 3532528 calls
+# 858 tests, 3552046 calls
 255353fd1f9a2225 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -487,12 +487,19 @@ d39dccb089d164bc opendbc/safety/tests/test_mazda.py::TestMazdaTjaMads::test_decl
 5152c615368b922d opendbc/safety/tests/test_mazda.py::TestMazdaMainOnMads::test_on_rearms_standby_without_engaging_cruise
 a572d3685c0f7a87 opendbc/safety/tests/test_mazda.py::TestMazdaMainOnMads::test_pause_on_brake_keeps_request_until_release
 dc59fd6a9e7488fd opendbc/safety/tests/test_mazda.py::TestMazdaMainOnMads::test_requires_main_on_and_mads_enabled
-d78199ffe7a0bc85 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_buses_independent
+2c5c071f04145d88 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_a_vw_hybrid_never_reports_a_key_off
+129ebfb546a81f04 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_byte_1_tells_mazda
+ef5fcb22db71ff98 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_cranking_is_not_a_key_off
+793d8ff4c97890d1 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_buses_independent
 56cb2aad0aa59acc opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_counter_skipped
 6eae420b098fde28 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_counter_wrap
 b73cef1b737ebbc8 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_init_resets_counter
 f01ee92cffd918f2 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_values
 2ffa89c715e1d2f8 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_ignition_wrong_bus_or_length
+62bb2fc8fbd5c148 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_init_clears_the_key_off
+3f36e470d2a75b89 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_key_off
+b597811b7dfadc92 opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_off_alone_is_not_a_key_off
+8b9b7cdfe783ac9e opendbc/safety/tests/test_mazda.py::TestMazdaIgnition::test_only_its_frames_change_the_key_off
 45ac6ea0982e064e opendbc/safety/tests/test_mazda.py::TestMazdaMrccOffCleanup::test_arm_reads_pedals_not_the_radar_under_stock_long
 27d0b7c15324112b opendbc/safety/tests/test_mazda.py::TestMazdaMrccOffCleanup::test_armed_tracks_pedals_under_the_race
 303cd0dd69a8ee90 opendbc/safety/tests/test_mazda.py::TestMazdaMrccOffCleanup::test_cancel_still_allowed_while_not_controlling

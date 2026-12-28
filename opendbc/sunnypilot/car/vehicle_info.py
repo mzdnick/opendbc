@@ -117,7 +117,7 @@ ITEMS = [
         Signal("TransGearData", "GboxOil_Te_Actl"),
         Signal("Getriebe_14", "GE_Sumpftemperatur"),                    # vw mqb
         Signal("Getriebe_04", "GE_Sumpftemperatur")),                   # vw mlb
-  _temp("batteryTemp", "High-voltage battery", 80,
+  _temp("batteryTemp", "Battery temperature", 80,
         Signal("Battery_Traction_4_FD1", "BattTrac_Te_Actl"),
         Signal("BMS_Hybrid_01", "BMS_Temperatur"),
         Signal("Battery_Temperatures", "Battery_Max_Temp")),            # vw meb
@@ -158,7 +158,7 @@ ITEMS = [
     Signal("Cluster_Info_3_FD1", "FuelLvl_Pc_Dsply"),
     Signal("Kombi_03", "KBI_Tankfuellstand_Prozent"),
   )),
-  VehicleInfoItem("batteryCharge", "High-voltage battery", ItemGroup.powertrain, Unit.percent, 0, 100, (
+  VehicleInfoItem("batteryCharge", "Battery charge", ItemGroup.powertrain, Unit.percent, 0, 100, (
     Signal("Battery_Traction_4_FD1", "BattTracSoc2_Pc_Actl"),
   )),
   VehicleInfoItem("range", "Range", ItemGroup.powertrain, Unit.km, 1, 2000, (

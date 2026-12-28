@@ -58,6 +58,7 @@ def test_every_car_gets_a_page(platform):
   CI = car(platform)
   items = get_vehicle_info_items(CI.CP, CI.CP_SP)
   assert len({item.key for item in items}) == len(items)
+  assert len({item.label for item in items}) == len(items), "two tiles would read the same"
   if any(item.signals for item in items):
     # the page's rows come from the platform's DBC table, the reader's from the car's own parser: they must agree
     main = next(CI.can_parsers[bus] for bus in MAIN_BUSES if bus in CI.can_parsers)

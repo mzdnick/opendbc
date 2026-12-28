@@ -19,17 +19,20 @@ from opendbc.car.honda.values import HondaFlags
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.mazda.values import MazdaFlags
 from opendbc.car.subaru.values import SubaruFlags
-from opendbc.car.toyota.values import ToyotaFlags
+from opendbc.car.toyota.values import ToyotaFlags, ToyotaSafetyFlags
 from opendbc.car.volkswagen.values import VolkswagenFlags
-from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.sunnypilot.car.hyundai.enable_radar_tracks import enable_radar_tracks as hyundai_enable_radar_tracks
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import LongitudinalTuningType
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
+from opendbc.sunnypilot.car.mazda.angle_mode import v6_angle_mode_off as mazda_v6_angle_mode_off
+from opendbc.car.mazda.values import DBC as MAZDA_DBC
+from opendbc.sunnypilot.car.mazda.long_mode import LongOffer, apply_long_mode as mazda_apply_long_mode, car_long_offer as mazda_long_offer, \
+  long_on as mazda_long_on
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
 from opendbc.sunnypilot.car.tesla.values import MadsScreenButtonType, TeslaFlagsSP, TeslaSafetyFlagsSP
-from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP
+from opendbc.sunnypilot.car.toyota.values import ToyotaFlagsSP, ToyotaSafetyFlagsSP
 
 
 class LatControlInputs(NamedTuple):
@@ -104,6 +107,8 @@ def has_bsm(CP: structs.CarParams, CP_SP: structs.CarParamsSP | None) -> bool:
     return True
   if CP.brand == "rivian":
     return CP_SP is not None and bool(CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE)
+  if CP.brand == "toyota" and CP_SP is not None and bool(CP_SP.flags & ToyotaFlagsSP.ENHANCED_BSM):
+    return True
   return CP.brand in BSM_FLAGS and bool(CP.flags & BSM_FLAGS[CP.brand])
 
 
@@ -114,6 +119,24 @@ def has_speed_limit(CP: structs.CarParams, CP_SP: structs.CarParamsSP | None) ->
   if CP.brand == "volkswagen":
     return bool(CP.flags & VolkswagenFlags.MEB)
   return CP.brand in ("mazda", "tesla", "toyota")
+
+
+def long_for_car(candidate, car_fw: list[structs.CarParams.CarFw], alpha_long: bool, params_list: list[dict[str, str]] | None) -> bool:
+  """What CarParams is built on in place of the alpha switch: the switch itself, unless the brand has cars where
+  longitudinal is on without one (Mazda's radar race platforms) or off whatever it says."""
+  if candidate not in MAZDA_DBC:
+    return alpha_long
+  return mazda_long_on(candidate, car_fw, {k: v for param in params_list or [] for k, v in param.items()}.get, alpha_long)
+
+
+def long_offer(CP: structs.CarParams, get: Callable[[str], object]) -> LongOffer:
+  """How this car is offered openpilot longitudinal and whether its settings have it on, for the settings screens
+  and sunnylink: from a CarParams of any earlier start and the settings as they stand now, so a change shows before
+  the next drive. `get` reads a setting."""
+  alpha_long = CP.alphaLongitudinalAvailable and bool(get("AlphaLongitudinalEnabled"))
+  if CP.brand == "mazda":
+    return mazda_long_offer(CP, get, alpha_long)
+  return LongOffer(alpha_switch=CP.alphaLongitudinalAvailable, on=alpha_long if CP.alphaLongitudinalAvailable else CP.openpilotLongitudinalControl)
 
 
 def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
@@ -198,6 +221,7 @@ def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params
   if CP.brand == 'toyota':
     toyota_stock_long = int(params_dict.get("ToyotaEnforceStockLongitudinal", 0)) == 1
     toyota_stop_and_go_hack = int(params_dict.get("ToyotaStopAndGoHack", 0)) == 1
+    toyota_enhanced_bsm = int(params_dict.get("ToyotaEnhancedBsm", 0)) == 1
     toyota_tss2_smooth = int(params_dict.get("ToyotaTSS2Smooth", 0)) == 1
 
     if toyota_stock_long:
@@ -208,6 +232,10 @@ def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params
 
     if toyota_stop_and_go_hack and CP.openpilotLongitudinalControl:
       CP_SP.flags |= ToyotaFlagsSP.STOP_AND_GO_HACK.value
+
+    if toyota_enhanced_bsm and not CP.flags & ToyotaFlags.SECOC:
+      CP_SP.flags |= ToyotaFlagsSP.ENHANCED_BSM.value
+      CP_SP.safetyParam |= ToyotaSafetyFlagsSP.ENHANCED_BSM
 
     if toyota_tss2_smooth and CP.flags & ToyotaFlags.TSS2 and CP.openpilotLongitudinalControl:
       CP_SP.flags |= ToyotaFlagsSP.TSS2_SMOOTH.value
@@ -220,3 +248,7 @@ def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
     if int(params_dict.get("MazdaTjaButton", 0)) == 1:
       CP_SP.flags |= MazdaFlagsSP.TJA_BUTTON.value
       CP_SP.safetyParam |= MazdaSafetyFlagsSP.TJA_BUTTON
+    if mazda_v6_angle_mode_off(CP, params_dict):
+      CP_SP.flags |= MazdaFlagsSP.V6_ANGLE_MODE_OFF.value
+    # longitudinal by the radar race where it is the default or the driver chose it, off the alpha switch where it has none
+    mazda_apply_long_mode(CP, params_dict)

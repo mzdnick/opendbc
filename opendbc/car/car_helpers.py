@@ -11,7 +11,7 @@ from opendbc.car.mock.values import CAR as MOCK
 from opendbc.car.values import BRANDS
 from opendbc.car.vin import get_vin, is_valid_vin, VIN_UNKNOWN
 
-from opendbc.sunnypilot.car.interfaces import setup_interfaces as sunnypilot_interfaces
+from opendbc.sunnypilot.car.interfaces import long_for_car, setup_interfaces as sunnypilot_interfaces
 
 FRAME_FINGERPRINT = 100  # 1s
 
@@ -162,6 +162,8 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
     candidate = "MOCK"
 
   CarInterface = interfaces[candidate]
+  # some cars run openpilot longitudinal without the alpha switch, and some with it off whatever the switch says
+  alpha_long_allowed = long_for_car(candidate, car_fw, alpha_long_allowed, init_params_list_sp)
   CP: CarParams = CarInterface.get_params(candidate, fingerprints, car_fw, alpha_long_allowed, is_release, docs=False)
   CP.carVin = vin
   CP.carFw = car_fw

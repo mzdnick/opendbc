@@ -149,6 +149,15 @@ class CarControlSP:
   # silenced stock ECU to service before an onroad cycle is requested (e.g. the
   # Mazda radar's default-session hand-back)
   stockEcuHandBack: bool = auto_field()
+  # card-side only, off the panda's own report (Mazda's radar race, panda race_cal.h): the panda has yet to
+  # measure where this car's PCM reads the radar's frame this drive, so the controller asks for it while
+  # stopped with the cruise off (raceReadMeasure); and it has no earlier drive's read to race on meanwhile, so
+  # longitudinal stays with the radar until it has measured (raceReadNeeded, never set without the first).
+  raceReadMeasure: bool = auto_field()
+  raceReadNeeded: bool = auto_field()
+  # The race is off for the rest of the drive and longitudinal stays with the radar's own cruise: the car's race
+  # failed its trial (sunnypilot selfdrive/car/race_trial.py), and the next start sets it up without the race.
+  raceOff: bool = auto_field()
   zoompilot: 'CarControlZP' = field(default_factory=lambda: CarControlZP())
 
   @auto_dataclass
@@ -185,3 +194,5 @@ class CarControlZP:
   # sendButton as a sustained hold, emitted at the button message's native rate for as long as the
   # servo asserts it, for ECUs whose long-press steps a coarse grid (e.g. Mazda +5 mph)
   icbmHold: bool = auto_field()
+  # longitudinalPlan.aTarget, for a car that keeps commanding while the driver's gas overrides (Mazda radar race)
+  planAccel: float = auto_field()

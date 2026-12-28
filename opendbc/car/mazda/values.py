@@ -9,7 +9,7 @@ from opendbc.car.structs import CarParams
 from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, StdQueries
 from opendbc.car.mazda.eps_model import PLATEAU_REQUEST, SLEW_COUNTS_PER_S, ceiling_lookup, flat_span, small_signal_gain
-from opendbc.car.vin import VIN_UNKNOWN, Vin, is_valid_vin
+from opendbc.car.vin import Vin, is_valid_vin
 
 Ecu = CarParams.Ecu
 
@@ -311,7 +311,7 @@ class WMI(StrEnum):
   JAPAN_CROSSOVER = "JM3"   # Japan-built crossovers, North America
   EXPORT_CROSSOVER = "JM7"  # Japan-built crossovers, export markets; same chassis and year fields
   MEXICO_PASSENGER = "3MZ"  # Mazda de Mexico (Mazda 3)
-  # Export VINs carry no model-year field, so they never decode and go to the engine fallback.
+  # Export VINs without a model-year field use the EPS-swap fallback.
   OCEANIA_EXPORT = "JM0"
 
 
@@ -349,19 +349,11 @@ class CAR(Platforms):
     MazdaCarSpecs(wheelbase=2.7, steerRatio=14.0),
     wmis={WMI.JAPAN_PASSENGER, WMI.MEXICO_PASSENGER}, chassis_codes={'BN'}, years={'H', 'J'},  # 2017-18
   )
-  # The pre-2017 GJ body: validated on a 2016 Japan-market Atenza (2.2 SKYACTIV-D) with a retrofitted
-  # 2018-type GSH7 camera and K131 radar. The radar publishes the 0x361-0x366 tracks like the MAZDA_6's,
-  # and the G46D EPS is legacy firmware, so lateral keeps the 45 kph floor. Japan-market cars report no
-  # VIN and match on the engine and transmission alone (RETROFIT_PLATFORMS).
-  MAZDA_6_GJ = MazdaPlatformConfig(
-    [MazdaCarDocs("Mazda 6 2016")],
-    MazdaCarSpecs(wheelbase=2.83, steerRatio=15.5),  # the MAZDA_6's: same wheelbase and rack generation
-    wmis={WMI.JAPAN_PASSENGER}, chassis_codes={'GJ'}, years={'G'},  # 2016
-  )
+  # The GJ is known from one car: a 2016 Japan-market diesel (Atenza) with a 2018-type camera and radar fitted.
   MAZDA_6 = MazdaPlatformConfig(
-    [MazdaCarDocs("Mazda 6 2017-20")],
+    [MazdaCarDocs("Mazda 6 2016-20")],
     MazdaCarSpecs(wheelbase=2.83, steerRatio=15.5),
-    wmis={WMI.JAPAN_PASSENGER}, chassis_codes={'GL'}, years={'H', 'J', 'K', 'L', 'M'},  # 2017-21
+    wmis={WMI.JAPAN_PASSENGER}, chassis_codes={'GJ', 'GL'}, years={'G', 'H', 'J', 'K', 'L', 'M'},  # GJ 2016, GL 2017-21
   )
   MAZDA_CX9_2021 = MazdaPlatformConfig(
     [MazdaCarDocs("Mazda CX-9 2021-23", video="https://youtu.be/dA3duO4a0O4")],
@@ -419,14 +411,6 @@ ANGLE_EPS_FW = {
 
 # Platforms that ship the steer-to-zero EPS from the factory: what an unread EPS falls back to.
 STEER_TO_ZERO_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023})
-
-# Older bodies that run openpilot only with retrofitted parts. Their FW_VERSIONS entries list the
-# engine and transmission alone, the ECUs known to come with the body: the camera, radar, EPS and
-# ABS may have come with the retrofit, donor parts vary car to car, and listing them would fail the
-# exact match of every other combination. What a fitted part changes comes from its own firmware
-# (STEER_TO_ZERO_EPS_FW, G46L_RADAR_FW), whatever the platform.
-RETROFIT_PLATFORMS = frozenset({CAR.MAZDA_CX5_KE, CAR.MAZDA_6_GJ})
-RETROFIT_BODY_ECUS = frozenset({Ecu.engine, Ecu.transmission})
 
 # ENGINE_DATA PEDAL_GAS (raw 0-4095) is a press above GAS_PRESSED_ON and stays one down to
 # GAS_PRESSED_HOLD; the panda's MAZDA_GAS_PRESSED_ON/HOLD (safety/modes/mazda.h) are the same values,
@@ -544,34 +528,30 @@ def platform_from_vin(vin: str) -> str | None:
   return str(next(iter(candidates))) if len(candidates) == 1 else None
 
 
-def vin_names_no_model(vin: str) -> bool:
-  """True when the VIN carries no model information: no VIN (all zeros, the JDM case), a
-  malformed read, or an Oceania export VIN, which has no model-year field."""
-  return not is_valid_vin(vin) or vin == VIN_UNKNOWN or Vin(vin).wmi == WMI.OCEANIA_EXPORT
-
-
 def match_fw_to_car_fuzzy(live_fw_versions, vin, offline_fw_versions) -> set[str]:
-  # Runs after exact and generic fuzzy firmware matching fail. The VIN names the chassis first.
+  # After firmware matching fails, require VIN fields to identify one chassis platform.
   platform = platform_from_vin(vin)
   if platform is not None:
     carlog.error(f"Fingerprinted {platform} by VIN")
     return {platform}
 
-  # A readable VIN that names no supported platform is an unsupported model: authoritative,
-  # since an unsupported car can share a listed engine calibration.
-  if not vin_names_no_model(vin):
+  # Only export VINs without model-year data continue to the EPS-swap fallback.
+  if not is_valid_vin(vin) or Vin(vin).wmi != WMI.OCEANIA_EXPORT:
     return set()
 
-  # Engine fallback: every listed engine version belongs to one platform, so the engine alone names it.
+  # Export-car swaps require a recognized EPS and an engine that identifies one platform.
+  eps_fw = live_fw_versions.get((0x730, None), set())
+  if not eps_fw & STEER_TO_ZERO_EPS_FW:
+    return set()
+
   engine_fw = live_fw_versions.get((0x7e0, None), set())
   candidates = {platform for platform, ecus in offline_fw_versions.items()
                 if engine_fw & set(ecus.get((Ecu.engine, 0x7e0, None), []))}
   if len(candidates) != 1:
     return set()
 
-  carlog.error(f"Fingerprinted {next(iter(candidates))} by engine firmware")
+  carlog.error(f"Fingerprinted {next(iter(candidates))} by engine firmware behind a steer-to-zero EPS swap")
   return {str(c) for c in candidates}
-
 
 FW_QUERY_CONFIG = FwQueryConfig(
   # '+' separators mark a modified EPS image (ANGLE_EPS_FW)

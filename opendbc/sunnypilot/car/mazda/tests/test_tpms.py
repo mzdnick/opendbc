@@ -4,186 +4,136 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Tire-pressure reads: the poller's schedule and frame shape (the shape panda safety pins), the
-decode of the replies, which cars are asked and for how long, and the road from a reply on the bus to the carstate's
-TpmsReadings, which card logs as CarStateZP.tpms.
+The vehicle page's tire reads: when the car is asked, and what its answers read as.
 """
 import pytest
 
-from opendbc.car.mazda.tests.conftest import car_controller, car_interface, car_params
+from opendbc.car.mazda.tests.conftest import car_interface, car_params
 from opendbc.car.mazda.values import CAR, MazdaFlags, MazdaSafetyFlags
-from opendbc.sunnypilot.car.mazda.tpms import (CYCLE_FRAMES, DID_PREFIX, DID_TO_WHEEL, DIDS, KPA_PER_COUNT, NO_SENSOR_RAW,
-                                                NOT_HEARD_RAW, PRESSURE_DIDS, PROBE_FRAMES, SERVICE_ID, SLOTS, STEP_FRAMES,
-                                                TEMP_DIDS, TPMS_RESPONSE_ADDR, TpmsPoller, TpmsReadings, create_tpms_read_msg,
-                                                decode_response, scaled_value)
+from opendbc.sunnypilot.car.vehicle_info import VehicleInfo
 
-# What a 2025 CX-5 owner read on a cold morning: 0x95 is 204.6 kPa, 29.7 psi.
-REPORTED_RAW = 0x95
+DIDS = [0x05, 0x06, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D]
+TIRE_KEYS = {f"tire{kind}{wheel}" for kind in ("Pressure", "Temp") for wheel in ("FL", "FR", "RL", "RR")}
+HZ = 100
 
 
-def reply(did: int, raw: int) -> bytes:
-  """One positive single-frame reply: 04 62 2A DID RAW."""
-  return bytes([4, SERVICE_ID + 0x40, DID_PREFIX, did, raw, 0, 0, 0])
+class Car:
+  """A car on the bus of an open page: answers each read with raw[did], or not at all when that is None."""
+
+  def __init__(self, raw):
+    CI = car_interface(alpha_long=False)
+    self.info = VehicleInfo(CI.CP, CI.CP_SP, CI.can_parsers)
+    self.raw = raw
+    self.frame = 0
+    self.sent = []   # (seconds, DID low byte)
+
+  def answer(self, dat, bus=0):
+    self.info.update([(int((self.frame + 1) * 1e9 / HZ), [(0x728, dat, bus)])])
+
+  def run(self, seconds, allowed=True):
+    for _ in range(int(seconds * HZ)):
+      sends = self.info.can_sends(allowed)
+      self.info.update([(int((self.frame + 1) * 1e9 / HZ), [])])
+      for addr, dat, bus in sends:
+        assert (addr, bus, dat[:3], dat[4:]) == (0x720, 0, bytes([0x03, 0x22, 0x2A]), bytes(4)), "the one shape panda safety passes"
+        self.sent.append((self.frame / HZ, dat[3]))
+        if (raw := self.raw.get(dat[3])) is not None:
+          self.answer(bytes([0x04, 0x62, 0x2A, dat[3], raw, 0, 0, 0]))
+      self.frame += 1
+
+  def readings(self):
+    return {key: value for key, value, valid in self.info.values() if valid}
 
 
-def feed(CI, i: int, dat: bytes, bus: int = 0) -> TpmsReadings | None:
-  """One CarInterface.update that carries a single 0x728 frame; the carstate's readings after it."""
-  CI.update([(int(i * 1e7), [(TPMS_RESPONSE_ADDR, dat, bus)])])
-  return CI.CS.tpms_readings
+def test_a_round_on_opening_and_another_every_30_s():
+  car = Car(dict.fromkeys(DIDS, 170))
+  car.run(90)
+  assert [did for _, did in car.sent] == DIDS * 3
+  for start, reads in zip((0, 30, 60), (car.sent[:8], car.sent[8:16], car.sent[16:]), strict=True):
+    times = [t for t, _ in reads]
+    assert times[0] == start and times[-1] < start + 2
+    assert min(b - a for a, b in zip(times, times[1:], strict=False)) >= 0.25
 
 
-class TestPoller:
-  def test_one_read_a_second_then_quiet_until_the_next_cycle(self):
-    poller = TpmsPoller()
-    sent = {frame: poller.request(frame, True) for frame in range(2 * CYCLE_FRAMES)}
-    sent = {frame: msg for frame, msg in sent.items() if msg is not None}
-    first_cycle = [STEP_FRAMES * (i + 1) for i in range(len(DIDS))]
-    assert sorted(sent) == first_cycle + [CYCLE_FRAMES + f for f in first_cycle]
-    assert [sent[f].dat[3] for f in sorted(sent)] == list(DIDS) * 2
-
-  @pytest.mark.parametrize("did", DIDS)
-  def test_frame_shape_is_the_one_safety_pins(self, did):
-    msg = create_tpms_read_msg(did)
-    assert (msg.address, msg.src) == (0x720, 0)
-    assert msg.dat == bytes([3, SERVICE_ID, DID_PREFIX, did, 0, 0, 0, 0])
-
-  def test_a_car_that_shows_no_sensors_is_left_alone(self):
-    poller = TpmsPoller()
-    sent = [frame for frame in range(4 * CYCLE_FRAMES) if poller.request(frame, False) is not None]
-    assert len(sent) == 2 * len(DIDS) and sent[-1] < PROBE_FRAMES
-    assert poller.request(PROBE_FRAMES + STEP_FRAMES, True) is not None
-
-  @pytest.mark.parametrize("candidate", [CAR.MAZDA_CX5_2022, CAR.MAZDA_CX9_2021, CAR.MAZDA_3])
-  def test_the_controller_polls_every_mazda(self, candidate):
-    assert car_controller(alpha_long=False, candidate=candidate).tpms_poller is not None
+def test_nothing_is_asked_while_not_allowed_and_the_round_starts_over_after():
+  car = Car(dict.fromkeys(DIDS, 170))
+  car.run(1)
+  assert len(car.sent) == 4
+  car.sent.clear()
+  car.run(120, allowed=False)
+  assert car.sent == []
+  car.run(2)
+  assert [did for _, did in car.sent] == DIDS
 
 
-class TestDecode:
-  @pytest.mark.parametrize(("did", "raw"), [(0x05, REPORTED_RAW), (0x08, 0xB4), (0x0A, 0x44), (0x0D, 0x3C)])
-  def test_positive_reply(self, did, raw):
-    assert decode_response(4, 0x62, DID_PREFIX, did, raw) == (did, raw)
-
-  def test_the_parsers_floats_come_back_as_ints(self):
-    assert decode_response(4.0, 98.0, 42.0, 5.0, 149.0) == (5, 149)
-    assert all(type(v) is int for v in decode_response(4.0, 98.0, 42.0, 5.0, 149.0))
-
-  @pytest.mark.parametrize("dat", [
-    "037f223100000000",  # 7F 22 31: requestOutOfRange, a DID the module does not know
-    "04622b0500000000",  # another DID page
-    "046e2a0500000000",  # another service
-    "04622a0900000000",  # DID 0x2A09 sits between the pressure and temperature ones
-    "1041622a0595000000",  # a first frame: more than one frame long
-    "0000000000000000",
-  ])
-  def test_anything_else_reads_as_nothing(self, dat):
-    pci, sid, did_hi, did_lo, data, *_ = bytes.fromhex(dat)
-    assert decode_response(pci, sid, did_hi, did_lo, data) is None
+@pytest.mark.parametrize("raw", [0xFF, None])
+def test_a_car_without_sensors_is_asked_once_a_drive(raw):
+  """0xFF for every tire, or no positive answer at all."""
+  car = Car(dict.fromkeys(DIDS, raw))
+  car.run(120)
+  car.run(10, allowed=False)   # the page closed and opened again
+  car.run(120)
+  assert [did for _, did in car.sent] == DIDS
+  assert not TIRE_KEYS & car.readings().keys()
 
 
-class TestScale:
-  def test_pressure(self):
-    assert scaled_value(0x05, REPORTED_RAW) == pytest.approx(REPORTED_RAW * KPA_PER_COUNT)
-
-  def test_temperature(self):
-    assert scaled_value(0x0A, 68) == 18.0
-
-  @pytest.mark.parametrize("raw", [NOT_HEARD_RAW, NO_SENSOR_RAW])
-  def test_no_reading_is_zero_for_both_kinds(self, raw):
-    assert scaled_value(0x05, raw) == 0.0
-    assert scaled_value(0x0A, raw) == 0.0
+def test_sensors_not_heard_yet_are_asked_again():
+  car = Car(dict.fromkeys(DIDS, 0))
+  car.run(29)
+  assert not TIRE_KEYS & car.readings().keys(), "0 is not a flat tire"
+  car.raw = dict.fromkeys(DIDS, 170)
+  car.run(4)
+  assert car.readings().keys() >= TIRE_KEYS
 
 
-class TestSlots:
-  def test_slots_follow_did_order(self):
-    readings = TpmsReadings()
-    for i, did in enumerate(PRESSURE_DIDS):
-      readings.update(did, 100 + i)
-    for i, did in enumerate(TEMP_DIDS):
-      readings.update(did, 60 + i)
-    assert readings.pressures_kpa == pytest.approx([(100 + i) * KPA_PER_COUNT for i in range(SLOTS)])
-    assert readings.temps_c == [10.0 + i for i in range(SLOTS)]
-    assert readings.read_count == len(DIDS)
-
-  def test_no_wheel_is_named_until_a_drive_proves_it(self):
-    # DID_TO_WHEEL stays None until a drive with a distinct pressure in each tire sets it. When it is
-    # set it must name each wheel once per kind of DID.
-    if DID_TO_WHEEL is None:
-      return
-    assert set(DID_TO_WHEEL) == set(DIDS)
-    wheels = {"fl", "fr", "rl", "rr"}
-    assert {DID_TO_WHEEL[d] for d in PRESSURE_DIDS} == wheels
-    assert {DID_TO_WHEEL[d] for d in TEMP_DIDS} == wheels
+def test_values_and_their_wheels():
+  car = Car({0x05: 170, 0x06: 171, 0x07: 172, 0x08: 173, 0x0A: 70, 0x0B: 71, 0x0C: 72, 0x0D: 40})
+  car.run(2)
+  assert car.readings() == pytest.approx({
+    "tirePressureFL": 233.4, "tirePressureFR": 234.8, "tirePressureRL": 236.2, "tirePressureRR": 237.5,
+    "tireTempFL": 20, "tireTempFR": 21, "tireTempRL": 22, "tireTempRR": -10,
+  }, abs=0.05)
 
 
-class TestHasSensors:
-  @pytest.mark.parametrize(("raw", "has"), [(NO_SENSOR_RAW, False), (NOT_HEARD_RAW, True), (REPORTED_RAW, True)])
-  def test_only_ff_says_there_are_none(self, raw, has):
-    readings = TpmsReadings()
-    assert not readings.has_sensors
-    for did in PRESSURE_DIDS:
-      readings.update(did, raw)
-    assert readings.has_sensors is has
-
-  def test_a_temperature_does_not_count(self):
-    readings = TpmsReadings()
-    readings.update(TEMP_DIDS[0], 68)
-    assert not readings.has_sensors
+def test_one_dead_sensor_leaves_the_other_tires():
+  car = Car({**dict.fromkeys(DIDS, 170), 0x07: 0xFF, 0x0C: 0xFF})
+  car.run(40)
+  assert len(car.sent) == 16
+  assert TIRE_KEYS - car.readings().keys() == {"tirePressureRL", "tireTempRL"}
 
 
-class TestFlags:
-  @pytest.mark.parametrize("platform", list(CAR))
-  def test_every_mazda_carries_both_together(self, platform):
-    for alpha_long in (False, True):
-      for teardown in (False, True):
-        CP = car_params(platform, alpha_long=alpha_long, teardown=teardown)
-        assert CP.flags & MazdaFlags.TPMS.value
-        assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.TPMS.value
+@pytest.mark.parametrize(("dat", "bus"), [
+  ("037f223100000000", 0),   # refused: a DID the module does not know
+  ("04622b05aa000000", 0),   # another DID page
+  ("04622a09aa000000", 0),   # 0x2A09 is not a tire
+  ("046e2a05aa000000", 0),   # another service
+  ("1041622a05aa0000", 0),   # the first frame of a longer answer
+  ("04622a", 0),             # cut short
+  ("04622a05aa000000", 2),   # the camera's bus
+])
+def test_other_answers_are_not_readings(dat, bus):
+  car = Car({})
+  car.answer(bytes.fromhex(dat), bus)
+  assert not TIRE_KEYS & car.readings().keys()
+
+
+def test_a_reading_lasts_between_rounds_and_not_much_longer():
+  car = Car(dict.fromkeys(DIDS, 170))
+  car.run(2)
+  car.run(35, allowed=False)
+  assert car.readings().keys() >= TIRE_KEYS
+  car.run(35, allowed=False)
+  assert not TIRE_KEYS & car.readings().keys()
+
+
+@pytest.mark.parametrize("platform", list(CAR))
+@pytest.mark.parametrize("alpha_long", [False, True])
+def test_the_panda_lets_every_mazda_ask(platform, alpha_long):
+  assert car_params(platform, alpha_long=alpha_long).safetyConfigs[0].safetyParam & MazdaSafetyFlags.TPMS
 
 
 def test_no_two_mazda_flags_share_a_bit():
-  # IntFlag takes a second name for a used bit as an alias, silently. TPMS is set on every Mazda, so sharing
-  # ANGLE_EPS_V6's bit made every other angle EPS read as a V6 with the wrong build, and steering was refused.
+  # IntFlag takes a second name for a used bit as an alias, silently
   for flags in (MazdaFlags, MazdaSafetyFlags):
     aliases = {name for name, flag in flags.__members__.items() if flag.name != name}
     assert not aliases, f"{flags.__name__}: {aliases}"
-
-
-@pytest.mark.parametrize("alpha_long", [False, True])
-class TestRepliesReachTheCarState:
-  def test_nothing_read_is_zero(self, alpha_long):
-    readings = feed(car_interface(alpha_long), 0, bytes(8))
-    assert readings == TpmsReadings()
-
-  def test_a_reply_lands_in_its_slot_and_holds(self, alpha_long):
-    CI = car_interface(alpha_long)
-    readings = feed(CI, 0, reply(0x05, REPORTED_RAW))
-    assert readings.read_count == 1
-    assert readings.pressures_kpa[0] == pytest.approx(REPORTED_RAW * KPA_PER_COUNT)
-    assert readings.pressures_kpa[1:] == [0.0] * (SLOTS - 1), "a slot without a reply reads 0"
-    readings = feed(CI, 1, reply(0x0A, 68))
-    assert readings.temps_c[0] == 18.0
-    assert readings.pressures_kpa[0] == pytest.approx(REPORTED_RAW * KPA_PER_COUNT), "the pressure holds"
-    assert readings.read_count == 2
-
-  def test_every_did_finds_its_slot(self, alpha_long):
-    CI = car_interface(alpha_long)
-    for i, did in enumerate(DIDS):
-      readings = feed(CI, i, reply(did, 0x64 + i))
-    assert readings.pressures_kpa == pytest.approx([(0x64 + i) * KPA_PER_COUNT for i in range(SLOTS)])
-    assert readings.temps_c == [0x64 + SLOTS + i - 50.0 for i in range(SLOTS)]
-    assert readings.read_count == len(DIDS)
-
-  def test_a_negative_reply_changes_nothing(self, alpha_long):
-    CI = car_interface(alpha_long)
-    feed(CI, 0, reply(0x05, REPORTED_RAW))
-    readings = feed(CI, 1, bytes.fromhex("037f223100000000"))
-    assert readings.read_count == 1
-
-  def test_a_no_reading_reply_stays_zero(self, alpha_long):
-    readings = feed(car_interface(alpha_long), 0, reply(0x06, 0))
-    assert readings.pressures_kpa[1] == 0.0
-    assert readings.read_count == 1
-
-  def test_a_reply_on_the_camera_bus_is_not_read(self, alpha_long):
-    readings = feed(car_interface(alpha_long), 0, reply(0x05, REPORTED_RAW), bus=2)
-    assert readings.read_count == 0

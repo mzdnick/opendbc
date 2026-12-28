@@ -15,8 +15,11 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum, auto
 
 from opendbc.can.dbc import DBC
+from opendbc.can.parser import CANParser
 from opendbc.car import Bus, structs
+from opendbc.car.can_definitions import CanData
 from opendbc.car.values import PLATFORMS
+from opendbc.sunnypilot.car.mazda.tpms import DID_TO_KEY as MAZDA_TIRE_KEYS, TireReads
 
 
 class ItemGroup(StrEnum):
@@ -68,7 +71,7 @@ PSI = 6.894757
 
 
 def _tire(position: str, name: str, hyundai: str, ford: str) -> VehicleInfoItem:
-  # hyundai_can: UNIT is what the cluster shows, and the raw byte counts 1 psi, 5 kPa or 0.1 bar with it
+  # hyundai_can: the byte counts 1 psi, 5 kPa or 0.1 bar by the UNIT the cluster shows, as the Korean openpilot forks read it
   return VehicleInfoItem(f"tirePressure{position}", f"{name} pressure", ItemGroup.tires, Unit.kpa, 1, 1000, (
     Signal("TPMS11", hyundai, PSI, when=("UNIT", 0)),
     Signal("TPMS11", hyundai, 5.0, when=("UNIT", 1)),
@@ -184,15 +187,18 @@ ITEMS = [
   )),
 ]
 
-# Rows a brand reads over diagnostics rather than off a broadcast message (mazda/tpms.py)
-MAZDA_TIRE_KEYS = tuple(f"tire{kind}{wheel}" for kind in ("Pressure", "Temp") for wheel in ("FL", "FR", "RL", "RR"))
-DIAGNOSTIC_KEYS = {"mazda": MAZDA_TIRE_KEYS}
+# Rows a brand reads over diagnostics rather than off a broadcast message
+DIAGNOSTIC_KEYS = {"mazda": MAZDA_TIRE_KEYS.values()}
 
 # The pressure the brand asks for on its cars, only where it is known. Mazda: 35 psi
 RECOMMENDED_PRESSURE = {"mazda": 35 * PSI}
 
 # the bus a car's powertrain DBC is on, whichever name the brand gives it
 MAIN_BUSES = (Bus.pt, Bus.main, Bus.party)
+
+# How long a value stands without a new one: the slowest broadcasts come every few seconds, a tire read every 30 s
+BROADCAST_FRESH_NANOS = 10_000_000_000
+DIAGNOSTIC_FRESH_NANOS = 65_000_000_000
 
 
 def get_vehicle_info_items(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> list[VehicleInfoItem]:
@@ -211,3 +217,55 @@ def get_vehicle_info_items(CP: structs.CarParams, CP_SP: structs.CarParamsSP) ->
       reference = RECOMMENDED_PRESSURE.get(CP.brand) if item.unit == Unit.kpa else None
       items.append(replace(item, signals=signals, reference=reference))
   return items
+
+
+class VehicleInfo:
+  """The readings behind the rows, for card to feed while the page is open. car_parsers is the car interface's,
+  read here only for the bus number its powertrain DBC is on."""
+
+  def __init__(self, CP: structs.CarParams, CP_SP: structs.CarParamsSP, car_parsers: dict[StrEnum, CANParser]):
+    self.items = get_vehicle_info_items(CP, CP_SP)
+    self.cp: CANParser | None = None
+    if msgs := {signal.msg for item in self.items for signal in item.signals}:
+      main = next(car_parsers[bus] for bus in MAIN_BUSES if bus in car_parsers)
+      self.cp = CANParser(main.dbc_name, [(msg, float("nan")) for msg in msgs], main.bus)
+      for state in self.cp.message_states.values():
+        state.ignore_checksum = state.ignore_counter = True
+    self.tire_reads = TireReads() if CP.brand == "mazda" else None
+    self.nanos = 0
+
+  def update(self, can_packets: list[tuple[int, list[CanData]]]) -> None:
+    if can_packets:
+      self.nanos = can_packets[-1][0]
+    if self.cp is not None:
+      self.cp.update(can_packets)
+    if self.tire_reads is not None:
+      self.tire_reads.update(can_packets)
+
+  def can_sends(self, allowed: bool) -> list[CanData]:
+    """The diagnostic reads to send on this control frame. Call every frame, allowed or not."""
+    return self.tire_reads.request(allowed) if self.tire_reads is not None else []
+
+  def values(self) -> list[tuple[str, float, bool]]:
+    """(key, value, valid) for every row."""
+    read = self.tire_reads.values() if self.tire_reads is not None else {}
+    values = []
+    for item in self.items:
+      value = self._broadcast(item)
+      if value is None and item.key in read and self.nanos - read[item.key][1] < DIAGNOSTIC_FRESH_NANOS:
+        value = read[item.key][0]
+      valid = value is not None and item.low <= value <= item.high
+      values.append((item.key, value if valid else 0.0, valid))
+    return values
+
+  def _broadcast(self, item: VehicleInfoItem) -> float | None:
+    """The first of the row's signals this car sends that carries a reading."""
+    for signal in item.signals:
+      vl = self.cp.vl[signal.msg]
+      seen = self.cp.ts_nanos[signal.msg][signal.sig]
+      if not seen or self.nanos - seen > BROADCAST_FRESH_NANOS or (signal.when is not None and vl[signal.when[0]] != signal.when[1]):
+        continue
+      value = vl[signal.sig] * signal.scale + signal.offset
+      if item.low <= value <= item.high and (not item.states or value in item.states):
+        return value
+    return None

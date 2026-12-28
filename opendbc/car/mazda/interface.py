@@ -102,10 +102,8 @@ class CarInterface(CarInterfaceBase):
     if 0x477 in fingerprint[0]:
       ret.flags |= MazdaFlags.HAS_BSM.value
 
-    # Tire pressures are diagnostic reads, not broadcast frames. Every Mazda is asked, since sensors go by
-    # market and trim as much as by platform; the poller stops on a car without them (tpms.py). The panda
-    # passes the reads only under the matching bit.
-    ret.flags |= MazdaFlags.TPMS.value
+    # The vehicle page reads the tire pressures over diagnostics (sunnypilot/car/mazda/tpms.py). On every Mazda:
+    # sensors go by market and trim as much as by platform.
     ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.TPMS.value
 
     if ret.flags & MazdaFlags.ANGLE_EPS:

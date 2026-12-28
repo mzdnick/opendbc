@@ -31,7 +31,7 @@ static bool mazda_mrcc_off_msg_valid(const CANPacket_t *msg) {
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
 }
 
-// The tire DIDs the controller reads: 0x2A05-0x2A08 pressure, 0x2A0A-0x2A0D air temperature.
+// The tire DIDs the vehicle page reads: 0x2A05-0x2A08 pressure, 0x2A0A-0x2A0D air temperature.
 static bool mazda_tpms_did_ok(uint8_t did) {
   return (((did >= 0x05U) && (did <= 0x08U)) || ((did >= 0x0AU) && (did <= 0x0DU)));
 }
@@ -207,8 +207,7 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  // Tire pressures are diagnostic reads, not broadcast frames: one ReadDataByIdentifier per DID
-  // to the module at 0x720 (sunnypilot/car/mazda/tpms.py), and nothing else to that address.
+  // the vehicle page's tire reads (sunnypilot/car/mazda/tpms.py), and nothing else to that address
   if (msg_matches(msg, MAZDA_TPMS_UDS, MAZDA_MAIN) && !mazda_tpms_read_ok(msg)) {
     tx = false;
   }

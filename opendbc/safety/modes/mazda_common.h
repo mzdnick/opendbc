@@ -42,8 +42,7 @@
 // With RADAR_RACE: this car's PCM keeps openpilot's last command through a read of the radar's frame, so the race holds the
 // bus only once the PCM's echo shows it missed one (mazda_race_slot).
 #define MAZDA_PARAM_RACE_FEW_HOLDS 128U
-// Tire-pressure reads over UDS (opendbc/sunnypilot/car/mazda/tpms.py, MazdaSafetyFlags.TPMS): the
-// interface sets it on every Mazda.
+// The vehicle page's tire reads over UDS (opendbc/sunnypilot/car/mazda/tpms.py): the interface sets it on every Mazda.
 #define MAZDA_PARAM_TPMS 256U
 // sunnypilot safety param: the TJA button is the MADS lateral switch
 #define MAZDA_PARAM_SP_TJA_BUTTON 1U

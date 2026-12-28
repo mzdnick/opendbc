@@ -283,11 +283,6 @@ class MazdaFlags(IntFlag):
   # CarParams from before the flag hid the radar method until the next car start. 1024 was ANGLE_EPS_V6 while older angle
   # firmware was driven too. Do not reuse either.
 
-  # The car reads its tire pressures over diagnostics (opendbc/sunnypilot/car/mazda/tpms.py): the
-  # controller polls and carstate_ext decodes only with this flag, which rides MazdaSafetyFlags.TPMS.
-  # 64 was AUTHORITY_EPS until 2026-12: do not reuse it, older logs carry it.
-  TPMS = 2048
-
 
 class MazdaSafetyFlags(IntFlag):
   # Longitudinal by radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar silenced over UDS and its
@@ -309,8 +304,7 @@ class MazdaSafetyFlags(IntFlag):
   # With RADAR_RACE: the panda holds the bus for the race only once the PCM missed a frame, and seldom
   # (RACE_FEW_HOLDS_PCM_PREFIXES, mazda_race.h MAZDA_RACE_HOLD_EVERY).
   RACE_FEW_HOLDS = 128
-  # Lets the tire-pressure reads through to 0x720 (MAZDA_PARAM_TPMS in mazda_common.h). The interface
-  # sets it together with MazdaFlags.TPMS.
+  # Lets the vehicle page's tire reads through to 0x720 (MAZDA_PARAM_TPMS in mazda_common.h)
   TPMS = 256
 
 

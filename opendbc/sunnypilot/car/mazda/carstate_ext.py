@@ -10,6 +10,8 @@ from enum import StrEnum
 from opendbc.car import Bus, structs
 from opendbc.can.parser import CANParser
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.mazda.values import MazdaFlags
+from opendbc.sunnypilot.car.mazda.tpms import TpmsReadings, decode_response
 
 
 def decode_speed_sign(sign) -> float:
@@ -27,6 +29,9 @@ class CarStateExt:
   def __init__(self, CP, CP_SP):
     self.CP = CP
     self.CP_SP = CP_SP
+    # The tire reads' latest values in DID order (tpms.py), on a car whose controller polls them;
+    # None elsewhere. card logs them as CarStateZP.tpms.
+    self.tpms_readings: TpmsReadings | None = TpmsReadings() if CP.flags & MazdaFlags.TPMS else None
 
   def update_ext(self, ret: structs.CarState, ret_sp: structs.CarStateSP, can_parsers: dict[StrEnum, CANParser]) -> None:
     # Two sources share one layout. CAM_TRAFFIC_SIGNS is the camera's sign recognition, fused
@@ -36,3 +41,16 @@ class CarStateExt:
     ret_sp.speedLimit = decode_speed_sign(can_parsers[Bus.cam].vl["CAM_TRAFFIC_SIGNS"])
     if ret_sp.speedLimit == 0.0:
       ret_sp.speedLimit = decode_speed_sign(can_parsers[Bus.pt].vl["NAV_SPEED_LIMIT"])
+
+    if self.tpms_readings is not None:
+      self.update_tpms(can_parsers[Bus.pt].vl_all["TPMS_UDS_RESPONSE"])
+
+  def update_tpms(self, resp: dict) -> None:
+    """Decode the 0x728 replies that came with this frame. The controller's poller sends the reads
+    (sunnypilot/car/mazda/tpms.py)."""
+    for pci, sid, did_hi, did_lo, data in zip(resp["PCI"], resp["SID"], resp["DID_HI"], resp["DID_LO"], resp["DATA"], strict=True):
+      decoded = decode_response(pci, sid, did_hi, did_lo, data)
+      if decoded is None:
+        # includes the negative reply: the module does not know that DID
+        continue
+      self.tpms_readings.update(*decoded)

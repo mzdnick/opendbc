@@ -1840,83 +1840,46 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
   def _ignition_msg(self, value, counter=None, bus=0):
     return make_msg(bus, 0x9E, dat=bytes([value << 5]) + b"\x00" * 7)
 
-  @staticmethod
-  def _rpm_msg(rpm, bus=0):
-    raw = int(rpm / 0.25)
-    return make_msg(bus, 0x202, dat=bytes([raw >> 8, raw & 0xFF]) + b"\x00" * 6)
+  OFF_FRAMES = 5
 
-  def _ignition(self, msg, read):
-    # the shared tests send 0x9E alone: give them a running engine, read once 0x9E is in the run state
-    self.safety.ignition_can_hook(msg)
-    self.safety.ignition_can_hook(self._rpm_msg(800))
-    return super()._ignition(msg, read)
-
-  def _hook(self, *msgs):
-    for m in msgs:
-      self.safety.ignition_can_hook(m)
+  def _hook(self, value, frames=1):
+    for _ in range(frames):
+      self.safety.ignition_can_hook(self._ignition_msg(value))
     return self.safety.get_ignition_can(), self.safety.get_ignition_can_off()
 
-  def _run(self):
-    return self._ignition_msg(self._on)
-
-  def test_on_mode_without_engine(self):
-    # START without the brake: 0x9E in the run state, RPM ~0.75. Not on, and the car's word is off.
-    self.safety.init_tests()
-    self.assertEqual((False, False), self._hook(self._run()))  # no RPM read yet: no word either way
-    self.assertEqual((False, True), self._hook(self._rpm_msg(0.75), self._run()))
-    self.assertEqual((False, True), self._hook(self._rpm_msg(399)))  # cranking does not count
-
-  def test_start_from_off_masks_before_rpm(self):
-    # START after the car was seen off: masked from the first run-state frame, before ENGINE_DATA wakes up
-    self.safety.init_tests()
-    self._hook(self._ignition_msg(self._off))
-    self.assertEqual((False, True), self._hook(self._run()))
-    self.assertEqual((False, True), self._hook(self._rpm_msg(0.75), self._run()))
-    self.assertEqual((True, False), self._hook(self._rpm_msg(545)))
-
-  def test_engine_start(self):
-    self.safety.init_tests()
-    self._hook(self._run(), self._rpm_msg(0.75))
-    self.assertEqual((True, False), self._hook(self._rpm_msg(545)))
-
-  def test_istop_and_stall_keep_the_drive(self):
-    self.safety.init_tests()
-    self._hook(self._run(), self._rpm_msg(700))
-    for _ in range(3):
-      self.assertEqual((True, False), self._hook(self._rpm_msg(0), self._run()))
-
   def test_key_off(self):
+    # every state but run is a key-off by its fifth frame, and stays one until the first run frame
     for value in set(self.IGNITION_VALUES) - self.IGNITION_ON_VALUES:
       self.safety.init_tests()
-      self._hook(self._run(), self._rpm_msg(700))
-      self.assertEqual((False, True), self._hook(self._ignition_msg(value)), value)
+      self.assertEqual((True, False), self._hook(self._on))
+      self.assertEqual((False, False), self._hook(value, self.OFF_FRAMES - 1), value)
+      self.assertEqual((False, True), self._hook(value), value)
+      self.assertEqual((False, True), self._hook(value, 300), value)
+      self.assertEqual((True, False), self._hook(self._on))
 
-  def test_spin_down_after_key_off_does_not_count(self):
-    # RPM still high after key-off, then ON mode without the engine
+  def test_cranking_is_not_a_key_off(self):
+    # a CX-5 whose battery fell to 7 V while cranking: two frames of state 2 between run ones
     self.safety.init_tests()
-    self._hook(self._run(), self._rpm_msg(700), self._ignition_msg(self._off), self._rpm_msg(600))
-    self.assertEqual((False, True), self._hook(self._run(), self._rpm_msg(0.75)))
+    for _ in range(self.OFF_FRAMES):
+      self.assertFalse(self._hook(2, 2)[1])
+      self.assertEqual((True, False), self._hook(self._on))
 
-  def test_rpm_before_run_state_ignored(self):
-    # panda reboot mid-drive: RPM may come before the first 0x9E; the line holds until RPM in the run state
-    self.safety.init_tests()
-    self.assertEqual((False, False), self._hook(self._rpm_msg(700), self._run()))
-    self.assertEqual((True, False), self._hook(self._rpm_msg(700)))
+  def test_only_its_frames_change_the_key_off(self):
+    # with 0x9E gone and the rest of the bus alive, a drive is not a key-off and a key-off stays one
+    for value in (self._on, self._off):
+      self.safety.init_tests()
+      self._hook(value, self.OFF_FRAMES)
+      for msg in (make_msg(0, 0x9D, 8), make_msg(1, 0x9E, 8), make_msg(0, 0x9E, 7), make_msg(0, 0x202, dat=b"\xff" * 8)):
+        for _ in range(self.OFF_FRAMES):
+          self.safety.ignition_can_hook(msg)
+        self.assertEqual(value == self._off, self.safety.get_ignition_can_off())
 
-  def test_remote_start(self):
-    # engine running in the run state: on, as asked
+  def test_init_clears_the_key_off(self):
     self.safety.init_tests()
-    self.assertEqual((True, False), self._hook(self._run(), self._rpm_msg(1100)))
-
-  def test_init_clears(self):
-    self._hook(self._run(), self._rpm_msg(700), self._ignition_msg(self._off))
+    self.assertEqual((False, True), self._hook(self._off, self.OFF_FRAMES))
     self.safety.init_tests()
-    self.assertEqual((False, False), self._hook(self._run()))
-
-  def test_other_msgs_leave_state(self):
-    self.safety.init_tests()
-    self._hook(self._ignition_msg(self._off))
-    self.assertEqual((False, True), self._hook(make_msg(0, 0x9D, dat=b"\x00" * 8), make_msg(1, 0x202, dat=b"\xff" * 8)))
+    self.assertFalse(self.safety.get_ignition_can_off())
+    self.assertEqual((False, False), self._hook(self._off, self.OFF_FRAMES - 1))
 
 
 class TestMazdaMrccOffCleanup(MazdaTjaButtonBase):

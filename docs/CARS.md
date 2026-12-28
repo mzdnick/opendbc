@@ -293,7 +293,7 @@
 |MAN|eTGE 2020-24|Adaptive Cruise Control (ACC) & Lane Assist|[Upstream](#upstream)|
 |MAN|TGE 2017-24|Adaptive Cruise Control (ACC) & Lane Assist|[Upstream](#upstream)|
 |Mazda|3 2017-18|All|[Upstream](#upstream)|
-|Mazda|6 2016-20|All|[Upstream](#upstream)|
+|Mazda|6 2017-20|All|[Upstream](#upstream)|
 |Mazda|CX-5 2012-16|All|[Upstream](#upstream)|
 |Mazda|CX-5 2017-21|All|[Upstream](#upstream)|
 |Mazda|CX-5 2022-25|All|[Upstream](#upstream)|

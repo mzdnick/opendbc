@@ -73,8 +73,7 @@ REAL_VINS = [
   ('JM3TCBEYXM0534974', CAR.MAZDA_CX9_2021),   # 2021 Signature
   ('JM3TCBAY3N0628864', CAR.MAZDA_CX9_2021),   # 2022 Touring Plus
   ('JM3TCBDY4P0655571', CAR.MAZDA_CX9_2021),   # 2023 Carbon Edition
-  # GJ 2016 and GL 2017-21 -> MAZDA_6, BN 2017-18 -> MAZDA_3 (Salamanca builds use 3MZ)
-  (make_vin('JM1', 'GJ', 'G'), CAR.MAZDA_6),
+  # GL 2017-21 -> MAZDA_6, BN 2017-18 -> MAZDA_3 (Salamanca builds use 3MZ)
   ('JM1GL1U58H1108261', CAR.MAZDA_6),          # 2017 Sport
   ('JM1GL1VM0J1336606', CAR.MAZDA_6),          # 2018 Touring
   ('JM1GL1TYXK1503013', CAR.MAZDA_6),          # 2019 Grand Touring
@@ -115,7 +114,7 @@ class TestMazdaVinMatch:
 
   @pytest.mark.parametrize("wmi, chassis_code, year_code", [
     ('JM1', 'BP', 'K'),  # Mazda 3 2019+
-    ('JM1', 'GJ', 'F'),  # a Mazda 6 before the first supported model year
+    ('JM1', 'GJ', 'G'),  # a 2016 Mazda 6: the one known car has a 2018-type camera and radar fitted, a stock one is untested
     ('JM3', 'DM', 'N'),  # CX-30
     ('JM3', 'KE', 'H'),  # a CX-5 KE past the last supported model year
     ('7MM', 'VA', 'P'),  # CX-50
@@ -185,9 +184,8 @@ class TestMatchFwToCarVinFallback:
     assert exact_match
     assert matches == {str(CAR.MAZDA_CX9_2021)}
 
-  @pytest.mark.parametrize("vin", [VIN_UNKNOWN, make_vin('JM1', 'GJ', 'G')])
-  def test_reported_atenza_exact_matches(self, vin):
-    exact_match, matches = match_fw_to_car([car_fw(ecu, addr, fw) for (ecu, addr), fw in ATENZA_FW.items()], vin)
+  def test_reported_atenza_exact_matches(self):
+    exact_match, matches = match_fw_to_car([car_fw(ecu, addr, fw) for (ecu, addr), fw in ATENZA_FW.items()], VIN_UNKNOWN)
     assert exact_match
     assert matches == {str(CAR.MAZDA_6)}
 

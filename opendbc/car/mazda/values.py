@@ -349,11 +349,10 @@ class CAR(Platforms):
     MazdaCarSpecs(wheelbase=2.7, steerRatio=14.0),
     wmis={WMI.JAPAN_PASSENGER, WMI.MEXICO_PASSENGER}, chassis_codes={'BN'}, years={'H', 'J'},  # 2017-18
   )
-  # The GJ is known from one car: a 2016 Japan-market diesel (Atenza) with a 2018-type camera and radar fitted.
   MAZDA_6 = MazdaPlatformConfig(
-    [MazdaCarDocs("Mazda 6 2016-20")],
+    [MazdaCarDocs("Mazda 6 2017-20")],
     MazdaCarSpecs(wheelbase=2.83, steerRatio=15.5),
-    wmis={WMI.JAPAN_PASSENGER}, chassis_codes={'GJ', 'GL'}, years={'G', 'H', 'J', 'K', 'L', 'M'},  # GJ 2016, GL 2017-21
+    wmis={WMI.JAPAN_PASSENGER}, chassis_codes={'GL'}, years={'H', 'J', 'K', 'L', 'M'},  # 2017-21
   )
   MAZDA_CX9_2021 = MazdaPlatformConfig(
     [MazdaCarDocs("Mazda CX-9 2021-23", video="https://youtu.be/dA3duO4a0O4")],

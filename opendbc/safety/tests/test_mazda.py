@@ -1967,6 +1967,56 @@ class TestMazdaIgnition(common.CanIgnitionSafetyTest):
     self.assertFalse(self.safety.get_ignition_can_off())
     self.assertEqual((False, False), self._hook(self._off, self.OFF_FRAMES), "the run frame before it is forgotten")
 
+  def _rpm(self, rpm, frames=1):
+    raw = int(rpm / 0.25)
+    for _ in range(frames):
+      self.safety.ignition_can_hook(make_msg(0, 0x202, dat=bytes([raw >> 8, raw & 0xFF]) + b"\x00" * 6))
+    return self.safety.get_ignition_engine_off()
+
+  def test_on_without_the_engine(self):
+    # START without the brake, after a key-off or as the first thing the panda hears of a parked car: from the first run frame
+    for before in (self._on, self._off):
+      self.safety.init_tests()
+      self._hook(before)
+      self._hook(self._off, self.OFF_FRAMES)
+      self.assertEqual((True, False), self._hook(self._on))
+      self.assertTrue(self.safety.get_ignition_engine_off())
+      self.assertTrue(self._rpm(0.75, 100))
+      self.assertTrue(self._rpm(400), "cranking")
+      self.assertFalse(self._rpm(500), "it runs")
+
+  def test_the_engine_ran_until_a_key_off(self):
+    self.safety.init_tests()
+    self._hook(self._on)
+    self.assertFalse(self._rpm(700))
+    self.assertFalse(self._rpm(0, 1000), "i-stop, a stall")
+    self._hook(self._off, self.OFF_FRAMES - 1)
+    self._hook(self._on)
+    self.assertFalse(self._rpm(0), "too short for a key-off")
+    self._hook(self._off, self.OFF_FRAMES)
+    self._rpm(700, 10)
+    self._hook(self._on)
+    self.assertTrue(self.safety.get_ignition_engine_off(), "spinning down after key-off is not running")
+
+  def test_engine_unknown_after_a_reset(self):
+    # a panda reset mid-drive: no word on the engine until its first frame
+    self.safety.init_tests()
+    self._hook(self._on, 50)
+    self.assertFalse(self.safety.get_ignition_engine_off())
+    self.assertFalse(self._rpm(700))
+    self.safety.init_tests()
+    self._hook(self._on)
+    self.assertTrue(self._rpm(0.75))
+
+  def test_engine_off_is_mazdas_alone(self):
+    # Ford and Chrysler have a 0x202 and no 0x9E; a VW hybrid the 0x9E and no 0x202
+    self.safety.init_tests()
+    self.assertFalse(self._rpm(0, 300))
+    rng = random.Random(0)
+    for i in range(5000):
+      self.safety.ignition_can_hook(make_msg(0, 0x9E, dat=bytes([rng.randrange(256), i % 16]) + b"\x00" * 6))
+      self.assertFalse(self.safety.get_ignition_engine_off(), i)
+
   def test_a_vw_hybrid_never_reports_a_key_off(self):
     # vw_mqb Getriebe_Hybrid_01: a checksum on byte 0, which reads run now and then, and a counter on byte 1
     self.safety.init_tests()

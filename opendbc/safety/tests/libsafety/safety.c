@@ -134,6 +134,10 @@ bool get_ignition_can_off(void){
   return ignition_can_off;
 }
 
+bool get_ignition_engine_off(void){
+  return ignition_engine_off;
+}
+
 bool get_relay_malfunction(void){
   return safety.relay_malfunction;
 }
